@@ -72,6 +72,8 @@ JAHISお薬手帳フォーマットの薬剤コード種別（2=レセ電、3=�
 | 用法コード | usage_code（JAMI）を保持 | 301の用法コード | timing.code（JAMI URI） |
 | 患者の氏名等 | **保存しない** | レコード1を省略 | 匿名Patient |
 | 記録経路（画面/Muse） | source | 出力しない | ローカル拡張 |
+| 薬の備考 | remarks | 501備考レコード | MedicationDispense.note |
+| 服用のメモ | intakes.note | 601要約には含めない | MedicationAdministration.note |
 
 API:
 

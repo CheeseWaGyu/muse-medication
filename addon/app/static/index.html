@@ -128,7 +128,12 @@ async function refresh() {
     : '<div class="card">まだ薬が登録されていません。下のQR読み取りから登録してください。</div>';
   const {intakes} = await api('api/intakes?limit=100');
   $('history').innerHTML = intakes.map(i => `<tr>
-    <td>${esc(i.taken_at.slice(0,16).replace('T',' '))}</td><td>${esc(i.medicine_name)}</td>
+    <td>${esc(i.taken_at.slice(0,16).replace('T',' '))}</td>
+    <td><span style="cursor:pointer" title="タップで備考を表示"
+      onclick="showRemarksPopup('${i.medicine_id}')">${esc(i.medicine_name)}</span>
+      ${showRemarks && medById[i.medicine_id] && medById[i.medicine_id].remarks
+        ? `<div class="meta">備考: ${esc(medById[i.medicine_id].remarks)}</div>` : ''}
+      ${i.note ? `<div class="meta">メモ: ${esc(i.note)}</div>` : ''}</td>
     <td>${i.amount == null ? '' : i.amount}</td><td>${i.source === 'muse' ? 'Muse' : '画面'}</td>
     <td><button class="sub" onclick="editIntake('${i.id}','${esc(i.taken_at.slice(0,16))}','${i.amount == null ? '' : i.amount}','${esc(i.note || '')}')">編集</button>
     <button class="sub" onclick="undo('${i.id}')">取消</button></td></tr>`).join('');

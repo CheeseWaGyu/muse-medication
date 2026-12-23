@@ -15,7 +15,9 @@ import io
 import json
 import os
 import secrets
+import subprocess
 import sys
+import tempfile
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -64,6 +66,35 @@ def _csv_safe(value: str | int | float | None) -> str | int | float | None:
 
 def _is_json_content_type(value: str) -> bool:
     return value.split(";", 1)[0].strip().lower() == "application/json"
+
+
+def decode_image_bytes(data: bytes) -> str:
+    """Decode one QR code from a photo with zbarimg (server-side).
+
+    This is the path for older phones/browsers: BarcodeDetector needs
+    Chrome/WebView 83+ in a secure context, which an HA Ingress page on
+    a LAN http address is not. A photo taken through the file picker
+    needs neither. --raw keeps the payload bytes untouched so Shift-JIS
+    JAHIS text decodes correctly here instead of in the browser.
+    """
+    cmd = os.environ.get("MED_ZBARIMG", "zbarimg")
+    with tempfile.NamedTemporaryFile(suffix=".img", delete=True) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        try:
+            proc = subprocess.run(
+                [cmd, "--quiet", "--raw",
+                 "-S*.enable=0", "-Sqrcode.enable=1", tmp.name],
+                capture_output=True, timeout=30)
+        except FileNotFoundError:
+            raise RuntimeError("zbarimg is not available in this add-on image")
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("QR decoding timed out")
+    if proc.returncode == 4 or not proc.stdout.strip():
+        raise ValueError("no QR code found in the image")
+    if proc.returncode != 0:
+        raise RuntimeError(f"zbarimg failed ({proc.returncode})")
+    return decode_payload(proc.stdout.rstrip(b"\r\n"))
 
 
 def preview_candidates(texts: list[str]) -> dict:
@@ -219,6 +250,22 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/")
         if not self._authorized():
             return self._json(403, {"error": "forbidden"})
+        if path == "/api/decode-image" and self.server_kind == "ingress":
+            # Photo upload for server-side QR decoding. No state changes,
+            # but require a custom header so a cross-origin simple request
+            # cannot trigger it (same CSRF reasoning as the JSON rule).
+            if self.headers.get("X-Med-Decode") != "1":
+                return self._json(415, {"error": "X-Med-Decode header required"})
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= 15_000_000:
+                return self._json(413, {"error": "image too large"})
+            try:
+                text = decode_image_bytes(self.rfile.read(length))
+            except ValueError as exc:
+                return self._json(422, {"error": str(exc)})
+            except RuntimeError as exc:
+                return self._json(501, {"error": str(exc)})
+            return self._json(200, {"texts": [text]})
         if not self._ingress_json_required():
             return
         try:

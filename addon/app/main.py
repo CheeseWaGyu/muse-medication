@@ -53,6 +53,19 @@ def _float(v) -> float | None:
         return None
 
 
+def _csv_safe(value: str | int | float | None) -> str | int | float | None:
+    if not isinstance(value, str):
+        return value
+    stripped = value.lstrip(" \t\r\n")
+    if value[:1] in ("\t", "\r", "\n") or stripped[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
+def _is_json_content_type(value: str) -> bool:
+    return value.split(";", 1)[0].strip().lower() == "application/json"
+
+
 def preview_candidates(texts: list[str]) -> dict:
     parsed = merge_split([parse_text(t) for t in texts])  # patient record redacted
     summary = summarise(parsed)
@@ -148,6 +161,14 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b"{}"
         return json.loads(raw.decode("utf-8"))
 
+    def _ingress_json_required(self) -> bool:
+        # Reject simple cross-origin form requests before parsing mutations.
+        if self.server_kind == "ingress" and not _is_json_content_type(
+                self.headers.get("Content-Type", "")):
+            self._json(415, {"error": "application/json required"})
+            return False
+        return True
+
     def _authorized(self) -> bool:
         if self.server_kind == "api":
             return secrets.compare_digest(
@@ -184,8 +205,10 @@ class Handler(BaseHTTPRequestHandler):
                 w.writerow(["taken_at", "medicine", "amount", "unit_note",
                             "source", "note"])
                 for r in reversed(STORE.list_intakes(limit=100000)):
-                    w.writerow([r["taken_at"], r["medicine_name"], r["amount"],
-                                "", r["source"], r["note"]])
+                    w.writerow([_csv_safe(r["taken_at"]),
+                                _csv_safe(r["medicine_name"]),
+                                _csv_safe(r["amount"]),
+                                "", _csv_safe(r["source"]), _csv_safe(r["note"])])
                 return self._send(200, buf.getvalue().encode("utf-8-sig"),
                                   "text/csv; charset=utf-8")
             return self._json(404, {"error": "not found"})
@@ -196,6 +219,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/")
         if not self._authorized():
             return self._json(403, {"error": "forbidden"})
+        if not self._ingress_json_required():
+            return
         try:
             body = self._body()
             if path in ("/api/import/preview", "/v1/import/preview"):
@@ -241,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/")
         if not self._authorized() or self.server_kind != "ingress":
             return self._json(403, {"error": "forbidden"})
+        if not self._ingress_json_required():
+            return
         if path.startswith("/api/intakes/"):
             ok = STORE.delete_intake(path.rsplit("/", 1)[1])
             return self._json(200 if ok else 404, {"deleted": ok,
@@ -251,6 +278,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/")
         if not self._authorized() or self.server_kind != "ingress":
             return self._json(403, {"error": "forbidden"})
+        if not self._ingress_json_required():
+            return
         if path.startswith("/api/medicines/"):
             med = STORE.update_medicine(path.rsplit("/", 1)[1], self._body())
             return self._json(200 if med else 404, {"medicine": med})

@@ -1,6 +1,9 @@
 import os
 import sys
 import tempfile
+import threading
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "addon" / "app"))
@@ -25,6 +28,40 @@ def test_preview_prn_and_patient_redacted():
     assert d["candidates"][0]["amount_per_intake"] == 1
     assert d["candidates"][0]["remaining"] == 10
     assert "鈴木" not in str(d["summary"])
+
+
+def test_ingress_mutations_require_json_content_type():
+    assert main._is_json_content_type("application/json")
+    assert main._is_json_content_type("Application/JSON; charset=utf-8")
+    assert not main._is_json_content_type("text/plain")
+    assert not main._is_json_content_type("application/x-www-form-urlencoded")
+    server = main.make_server("ingress", 0)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/intakes",
+            data=b"{}", headers={"Content-Type": "text/plain"}, method="POST")
+        try:
+            urllib.request.urlopen(request)
+        except urllib.error.HTTPError as error:
+            assert error.code == 415
+        else:
+            raise AssertionError("simple cross-origin request was accepted")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_csv_formula_values_are_neutralized():
+    assert main._csv_safe("=1+1") == "'=1+1"
+    assert main._csv_safe("  @SUM(A1:A2)") == "'  @SUM(A1:A2)"
+    assert main._csv_safe("\t=1+1") == "'\t=1+1"
+    assert main._csv_safe("\t") == "'\t"
+    assert main._csv_safe("-1+cmd") == "'-1+cmd"
+    assert main._csv_safe(-1) == -1
+    assert main._csv_safe("Medication") == "Medication"
 
 
 def test_intake_idempotent_and_undo():

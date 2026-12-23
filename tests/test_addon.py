@@ -94,6 +94,46 @@ def test_intake_idempotent_and_undo():
     assert store.status()[0]["count_today"] == 0
 
 
+def test_fhir_and_jahis_roundtrip():
+    import interop
+    from jahis import parse_text, summarise
+    store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
+    med = store.upsert_medicine({
+        "name": "テスト錠1mg", "code_type": "4", "code": "1234567F1234",
+        "unit": "錠", "dosage": "1", "usage": "頓服時1錠服用",
+        "quantity": "10", "quantity_unit": "回分", "dosage_form": "屯服",
+        "dispensing_date": "2026-12-23", "pharmacy": "工業会薬局",
+        "amount_per_intake": 1, "remaining": 10, "rp": "1"})
+    store.add_intake(med["id"], taken_at="2026-12-23T20:00:00+09:00")
+    store.add_patient_note("allergy", "テスト薬剤で発疹", source="test")
+
+    bundle = interop.fhir_bundle(store)
+    types = [e["resource"]["resourceType"] for e in bundle["entry"]]
+    assert types.count("MedicationDispense") == 1
+    assert types.count("MedicationAdministration") == 1
+    assert types.count("AllergyIntolerance") == 1
+    dispense = next(e["resource"] for e in bundle["entry"]
+                    if e["resource"]["resourceType"] == "MedicationDispense")
+    assert dispense["medicationCodeableConcept"]["coding"][0]["system"] \
+        == "http://capstandard.jp/CodeSystem/YJ-code"
+    assert dispense["dosageInstruction"][0]["asNeededBoolean"] is True
+
+    fresh = Store(Path(tempfile.mkdtemp()) / "t2.sqlite3")
+    counts = interop.import_fhir_bundle(fresh, bundle)
+    assert counts == {"medicines": 1, "intakes": 1, "notes": 1, "skipped": 0}
+    again = interop.import_fhir_bundle(fresh, bundle)  # idempotent intakes
+    assert again["intakes"] == 0
+    assert fresh.status()[0]["count_total"] == 1
+
+    text = interop.jahis_export(store)
+    assert text.startswith("JAHISTC08,2")
+    summary = summarise(parse_text(text))
+    assert summary["patient_notes"][0]["content"] == "テスト薬剤で発疹"
+    exported = summary["dispensing_events"][0]["rps"][0]["medicines"][0]
+    assert exported["name"] == "テスト錠1mg"
+    assert exported["code"] == "1234567F1234"
+
+
 def test_reimport_tops_up_remaining():
     store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
     cand = {"name": "テスト錠", "code_type": "2", "code": "620000001",

@@ -45,8 +45,12 @@ Home Assistant アドオン。お薬手帳アプリ用QRコード（JAHIS電子�
 2. 「muse-medication（お薬記録）」をインストールして起動する。
 3. サイドバーの「お薬記録」からQRを登録する。
 
-Muse API（8098番）はホストに公開される。**LANやインターネットに直接
-晒さず、Tailscale Service など経由でのみ使うこと。**
+Muse API（8098番）は既定でホストに公開されない。Tailscale Serviceで
+使う場合は、アドオンのネットワーク設定で8098/tcpを有効化してから
+Serviceを設定すること。ポートを有効化するとHAホスト上でHTTP待受が
+公開されるため、**Tailscale Serviceだけを経路にする設定に加え、
+HAホストのファイアウォールでLAN側からの8098番接続を遮断すること。**
+Bearer認証はありますが、HTTP通信は暗号化されません。
 トークンは初回起動時に `/data/muse_token`（0600）へ生成される。
 
 ## 構成

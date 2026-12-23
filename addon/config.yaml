@@ -1,5 +1,5 @@
 name: "muse-medication（お薬記録）"
-version: "0.2.8"
+version: "0.2.9"
 slug: "muse_medication"
 description: "お薬手帳QRの取り込みと服用タイミングの長期記録（Ingressパネル+Muse API）"
 arch:
@@ -14,15 +14,16 @@ ingress_port: 8099
 panel_admin: true
 panel_icon: "mdi:pill"
 panel_title: "お薬記録"
-# Muse用APIだけホストに公開する。Tailscale Service経由でのみ使うこと。
-# LAN/インターネットに直接晒さない。Bearerトークンは muse_token
+# Muse APIは既定でホストに公開しない。Tailscale Serviceを設定する場合のみ
+# Network設定で8098/tcpを有効化し、LAN/インターネットから遮断すること。
+# Bearerトークンは muse_token
 # オプションで指定する（Muse側Secure Vaultと同じ値を登録する）。
 # 未指定なら初回起動時に /data/muse_token (0600) へ生成されるが、
 # その値はHA画面からは見えないので、接続時はオプション指定を使う。
 ports:
-  8098/tcp: 8098
+  8098/tcp: null
 ports_description:
-  8098/tcp: "Muse API (HTTP)。Tailscale Service経由でのみ公開してください"
+  8098/tcp: "Muse API (HTTP)。Tailscale Serviceを使う場合のみ有効化し、LANから遮断してください"
 # HAヘルパーへの写し（任意）。設定すると服用記録のたびに
 # input_datetime（最終服用）と input_number（今日の回数）を更新する。
 # 正本はアドオン内SQLite（/data、HAバックアップに含まれる）。

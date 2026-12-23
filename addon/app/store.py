@@ -259,6 +259,41 @@ class Store:
             row = self._db.execute("SELECT * FROM intakes WHERE id=?", (iid,)).fetchone()
             return dict(row), True
 
+    def update_intake(self, intake_id: str, fields: dict) -> dict | None:
+        """Edit a recorded intake (e.g. tapped late, fix the time).
+
+        taken_at / amount / note may change; an amount change adjusts the
+        remaining estimate by the difference.
+        """
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM intakes WHERE id=? AND deleted_at IS NULL",
+                (intake_id,)).fetchone()
+            if not row:
+                return None
+            taken_at = row["taken_at"]
+            if fields.get("taken_at"):
+                taken_at = parse_when(fields["taken_at"]).astimezone(JST) \
+                    .isoformat(timespec="seconds")
+            amount = row["amount"]
+            if "amount" in fields:
+                amount = fields["amount"]
+            note = fields.get("note", row["note"])
+            self._db.execute(
+                "UPDATE intakes SET taken_at=?, amount=?, note=? WHERE id=?",
+                (taken_at, amount, note, intake_id))
+            old = row["amount"] or 0
+            new = amount or 0
+            if new != old:
+                self._db.execute(
+                    """UPDATE medicines SET remaining=remaining-?, updated_at=?
+                       WHERE id=? AND remaining IS NOT NULL""",
+                    (new - old, now_iso(), row["medicine_id"]))
+            self._db.commit()
+            row = self._db.execute(
+                "SELECT * FROM intakes WHERE id=?", (intake_id,)).fetchone()
+            return dict(row)
+
     def delete_intake(self, intake_id: str) -> bool:
         """Soft-delete (mistap undo) and give the amount back to remaining."""
         with self._lock:

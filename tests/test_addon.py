@@ -170,6 +170,25 @@ def test_intake_edit_time_and_amount():
     assert store.list_intakes()[0]["note"] == "2包"
 
 
+def test_remarks_roundtrip_standard_formats():
+    import interop
+    store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
+    med = store.upsert_medicine({"name": "テスト薬", "unit": "ｇ",
+                                 "remarks": "水なしで飲める"})
+    assert store.get_medicine(med["id"])["remarks"] == "水なしで飲める"
+    # JAHIS: standard remarks record 501, and it parses back
+    text = interop.jahis_export(store)
+    assert "501,水なしで飲める,2" in text
+    # FHIR: MedicationDispense.note, imported back into remarks
+    bundle = interop.fhir_bundle(store)
+    fresh = Store(Path(tempfile.mkdtemp()) / "t2.sqlite3")
+    interop.import_fhir_bundle(fresh, bundle)
+    assert fresh.list_medicines()[0]["remarks"] == "水なしで飲める"
+    # editing via update_medicine
+    store.update_medicine(med["id"], {"remarks": "食前に"})
+    assert store.get_medicine(med["id"])["remarks"] == "食前に"
+
+
 def test_reimport_tops_up_remaining():
     store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
     cand = {"name": "テスト錠", "code_type": "2", "code": "620000001",

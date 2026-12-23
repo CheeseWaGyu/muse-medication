@@ -1,0 +1,62 @@
+# muse-medication（お薬記録）
+
+Home Assistant アドオン。お薬手帳アプリ用QRコード（JAHIS電子版お薬手帳
+データフォーマット Ver.2.6 / `JAHISTC08`）を読み取って薬を登録し、
+服用したタイミングを長期記録する。
+
+想定は頓服のように不定期に飲む薬。QRを読むのは初回と調剤時だけで、
+普段の記録は1タップ（または Muse への報告）で済む。
+
+## できること
+
+- **Ingressパネル「お薬記録」**（管理者のみ）
+  - QR登録: カメラ（BarcodeDetector対応ブラウザ）/ 画像 / テキスト貼り付け。
+    分割QRは続けて読むと蓄積される。登録前に1回量・残量を確認・修正できる。
+  - 薬ごとの大きな「飲んだ」ボタン。前回からの経過時間、
+    今日・7日・30日の回数、残量目安を表示。
+  - 履歴一覧、誤タップ取消、CSV書き出し。
+  - 医師の指示がある場合、最小間隔・1日上限を目安表示できる
+    （記録は止めない。服用可否の判断はしない）。
+- **Muse API**（Bearerトークン）
+  - `GET /v1/status` / `GET /v1/intakes` / `POST /v1/intakes`
+  - `POST /v1/import/preview` / `POST /v1/import`
+  - idempotency_key による二重記録防止。
+- **長期保存**: SQLite（アドオンの `/data`、HAバックアップに含まれる）。
+  HA recorder の短期履歴には依存しない。
+  患者情報レコードは取り込み時に伏せ、保存しない。
+- **HAヘルパーへの写し（任意）**: options で input_datetime（最終服用）と
+  input_number（今日の回数）を指定すると記録のたびに更新する。
+
+## 設置
+
+1. HAの 設定 → アドオン → アドオンストア → ⋮ → リポジトリ に
+   `https://github.com/CheeseWaGyu/muse-medication` を追加する。
+   （Supervisorは匿名でcloneするため、リポジトリはpublicである必要がある）
+2. 「muse-medication（お薬記録）」をインストールして起動する。
+3. サイドバーの「お薬記録」からQRを登録する。
+
+Muse API（8098番）はホストに公開される。**LANやインターネットに直接
+晒さず、Tailscale Service など経由でのみ使うこと。**
+トークンは初回起動時に `/data/muse_token`（0600）へ生成される。
+
+## 構成
+
+- `addon/` — HAアドオン本体（Python標準ライブラリのみ、pip依存なし）
+  - `app/main.py` — Ingress（8099）とAPI（8098）の2リスナー
+  - `app/jahis.py` — JAHISTC08パーサ（分割QR結合、和暦変換、患者情報の伏せ）
+  - `app/store.py` — SQLiteストア
+  - `app/static/index.html` — Ingress画面
+- `tests/` — 取り込み・記録・取消・再調剤のテスト
+
+## 注意
+
+- QRコードには氏名・生年月日・薬剤情報などが含まれる。
+  公開のQR読み取りサービスには送らないこと。このアドオンは
+  読み取りをブラウザ内とHA内で完結させる。
+- カメラ読み取りはブラウザ/端末依存（BarcodeDetector対応が必要）。
+  使えない環境では画像読み取りかテキスト貼り付けを使う。
+- 残量はQRの数量からの目安であり、実際の残薬とはずれうる。
+
+## ライセンス
+
+MIT

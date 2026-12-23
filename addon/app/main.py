@@ -354,6 +354,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/medicines/"):
             med = STORE.update_medicine(path.rsplit("/", 1)[1], self._body())
             return self._json(200 if med else 404, {"medicine": med})
+        if path.startswith("/api/intakes/"):
+            try:
+                intake = STORE.update_intake(path.rsplit("/", 1)[1], self._body())
+            except ValueError as exc:
+                return self._json(400, {"error": str(exc)})
+            return self._json(200 if intake else 404, {"intake": intake})
         return self._json(404, {"error": "not found"})
 
 

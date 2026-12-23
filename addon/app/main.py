@@ -134,6 +134,9 @@ def preview_candidates(texts: list[str]) -> dict:
                     "usage_code": usage.get("usage_code", ""),
                     "generic_code_type": med.get("generic_code_type", ""),
                     "generic_code": med.get("generic_code", ""),
+                    "remarks": " / ".join(
+                        [r for r in ev.get("remarks", []) if r] +
+                        [c for c in rp["cautions"] if c]),
                 })
     return {"version": summary["version"], "warnings": summary["warnings"],
             "candidates": candidates, "summary": summary}

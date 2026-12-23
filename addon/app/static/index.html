@@ -118,9 +118,18 @@ async function editIntake(id, takenAt, amount, note) {
   if (amt === null) return;
   const nt = prompt('メモ', note);
   if (nt === null) return;
+  const changes = {taken_at: when, note: nt};
+  const enteredAmount = amt.trim();
+  if (enteredAmount !== '') {
+    const parsedAmount = Number(enteredAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      $('msg').textContent = '量は0以上の数値で入力してください。';
+      return;
+    }
+    changes.amount = parsedAmount;
+  }
   try {
-    await api('api/intakes/' + id, {method: 'PATCH', body: JSON.stringify({
-      taken_at: when, amount: amt === '' ? (amount === '' ? null : parseFloat(amount)) : parseFloat(amt), note: nt})});
+    await api('api/intakes/' + id, {method: 'PATCH', body: JSON.stringify(changes)});
     $('msg').textContent = '修正しました。';
     await refresh();
   } catch (e) { $('msg').textContent = '修正できませんでした: ' + e.message; }

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>お薬記録</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:720px;margin-inline:auto;
+       background:#f7f5f2;color:#222}
+  h1{font-size:20px} h2{font-size:16px;margin-top:28px}
+  .card{background:#fff;border-radius:14px;padding:16px;margin:12px 0;box-shadow:0 1px 4px #0002}
+  .name{font-size:18px;font-weight:700}
+  .meta{color:#666;font-size:13px;margin:4px 0}
+  .elapsed{font-size:15px;margin:8px 0}
+  button{font-size:16px;border:0;border-radius:10px;padding:12px 18px;cursor:pointer}
+  .take{background:#2e7d5b;color:#fff;width:100%;font-size:19px;padding:16px}
+  .take:disabled{opacity:.5}
+  .sub{background:#eee}
+  .warn{color:#b3261e;font-weight:700}
+  textarea{width:100%;box-sizing:border-box;min-height:90px}
+  input[type=number]{width:90px}
+  video{width:100%;border-radius:10px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{padding:6px 4px;border-bottom:1px solid #eee;text-align:left}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  #msg{min-height:22px;color:#2e7d5b;font-weight:600}
+</style>
+</head>
+<body>
+<h1>お薬記録</h1>
+<div id="msg"></div>
+<div id="medicines"></div>
+
+<h2>QRコードから薬を登録（初回・調剤時だけ）</h2>
+<div class="card">
+  <div class="row">
+    <button class="sub" id="camBtn">カメラで読む</button>
+    <label class="sub" style="padding:12px 18px;border-radius:10px;cursor:pointer">
+      画像から読む<input type="file" id="imgFile" accept="image/*" hidden>
+    </label>
+  </div>
+  <video id="video" playsinline hidden></video>
+  <p class="meta">分割QRは、読み取るたびに下へ追加されます。全て読めたら「内容を確認」へ。
+     カメラが使えない場合は、QRのテキストを貼り付けても構いません。</p>
+  <textarea id="qrText" placeholder="JAHISTC08,1&#10;5,..."></textarea>
+  <div class="row">
+    <button class="sub" id="previewBtn">内容を確認</button>
+    <button class="sub" id="clearBtn">クリア</button>
+  </div>
+  <div id="candidates"></div>
+</div>
+
+<h2>服用履歴</h2>
+<div class="card">
+  <table><thead><tr><th>日時</th><th>薬</th><th>量</th><th>経路</th><th></th></tr></thead>
+  <tbody id="history"></tbody></table>
+  <p><a href="api/export.csv">CSVで書き出す</a></p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let qrTexts = [];
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...opts});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.status);
+  return d;
+}
+function fmtElapsed(min) {
+  if (min == null) return 'まだ記録がありません';
+  if (min < 60) return `前回から ${min}分`;
+  if (min < 60 * 24) return `前回から ${Math.floor(min/60)}時間${min%60}分`;
+  return `前回から ${Math.floor(min/1440)}日${Math.floor(min%1440/60)}時間`;
+}
+async function refresh() {
+  const {medicines} = await api('api/status');
+  $('medicines').innerHTML = medicines.length ? medicines.map(m => `
+    <div class="card">
+      <div class="name">${esc(m.name)}</div>
+      <div class="meta">${esc(m.usage)} ${m.dispensing_date ? '／ 調剤 ' + esc(m.dispensing_date) : ''}
+        ${m.remaining != null ? `／ 残り約 ${m.remaining}${esc(m.unit)}` : ''}</div>
+      <div class="elapsed">${fmtElapsed(m.minutes_since_last)}
+        ${m.last_taken_at ? `（${esc(m.last_taken_at.slice(0,16).replace('T',' '))}）` : ''}
+        ／ 今日 ${m.count_today}回 ／ 7日 ${m.count_7d}回
+        ${m.min_interval_minutes && m.minutes_since_last != null &&
+          m.minutes_since_last < m.min_interval_minutes
+          ? `<span class="warn">／ 目安の間隔 ${m.min_interval_minutes}分 未満</span>` : ''}
+        ${m.daily_max && m.count_today >= m.daily_max
+          ? `<span class="warn">／ 今日の目安 ${m.daily_max}回 に到達</span>` : ''}
+      </div>
+      <button class="take" onclick="take('${m.id}', this)">飲んだ</button>
+    </div>`).join('')
+    : '<div class="card">まだ薬が登録されていません。下のQR読み取りから登録してください。</div>';
+  const {intakes} = await api('api/intakes?limit=100');
+  $('history').innerHTML = intakes.map(i => `<tr>
+    <td>${esc(i.taken_at.slice(0,16).replace('T',' '))}</td><td>${esc(i.medicine_name)}</td>
+    <td>${i.amount ?? ''}</td><td>${i.source === 'muse' ? 'Muse' : '画面'}</td>
+    <td><button class="sub" onclick="undo('${i.id}')">取消</button></td></tr>`).join('');
+}
+async function take(id, btn) {
+  btn.disabled = true;
+  try {
+    await api('api/intakes', {method: 'POST', body: JSON.stringify({
+      medicine_id: id, idempotency_key: crypto.randomUUID()})});
+    $('msg').textContent = '記録しました。お大事に。';
+    await refresh();
+  } catch (e) { $('msg').textContent = '記録できませんでした: ' + e.message; btn.disabled = false; }
+}
+async function undo(id) {
+  if (!confirm('この記録を取り消しますか？')) return;
+  await api('api/intakes/' + id, {method: 'DELETE'});
+  await refresh();
+}
+
+// ---- QR reading: BarcodeDetector (camera / image), paste as fallback ----
+function addQrText(text) {
+  text = text.trim();
+  if (!text || qrTexts.includes(text)) return;
+  qrTexts.push(text);
+  $('qrText').value = qrTexts.join('\n---\n');
+  $('msg').textContent = `QRを ${qrTexts.length} 件読み取りました。`;
+}
+let stream = null;
+$('camBtn').onclick = async () => {
+  if (!('BarcodeDetector' in window)) {
+    $('msg').textContent = 'このブラウザはカメラ読み取りに未対応です。画像か貼り付けを使ってください。';
+    return;
+  }
+  const detector = new BarcodeDetector({formats: ['qr_code']});
+  stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
+  const v = $('video'); v.srcObject = stream; v.hidden = false; await v.play();
+  const tick = async () => {
+    if (!stream) return;
+    const codes = await detector.detect(v).catch(() => []);
+    codes.forEach(c => addQrText(c.rawValue));
+    requestAnimationFrame(tick);
+  };
+  tick();
+  $('camBtn').textContent = 'カメラを止める';
+  $('camBtn').onclick = () => { stream.getTracks().forEach(t => t.stop()); stream = null;
+    $('video').hidden = true; location.reload(); };
+};
+$('imgFile').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (!('BarcodeDetector' in window)) {
+    $('msg').textContent = 'このブラウザは画像読み取りに未対応です。貼り付けを使ってください。';
+    return;
+  }
+  const detector = new BarcodeDetector({formats: ['qr_code']});
+  const codes = await detector.detect(await createImageBitmap(file));
+  if (!codes.length) $('msg').textContent = '画像からQRを見つけられませんでした。';
+  codes.forEach(c => addQrText(c.rawValue));
+};
+$('clearBtn').onclick = () => { qrTexts = []; $('qrText').value = ''; $('candidates').innerHTML = ''; };
+
+function currentTexts() {
+  const pasted = $('qrText').value.split('\n---\n').map(s => s.trim()).filter(Boolean);
+  return pasted.length ? pasted : qrTexts;
+}
+let candidates = [];
+$('previewBtn').onclick = async () => {
+  try {
+    const d = await api('api/import/preview', {method: 'POST',
+      body: JSON.stringify({texts: currentTexts()})});
+    candidates = d.candidates;
+    $('candidates').innerHTML = (d.warnings.length
+        ? `<p class="warn">${d.warnings.map(esc).join('<br>')}</p>` : '')
+      + candidates.map((c, i) => `<div class="card">
+          <label><input type="checkbox" id="cand${i}" checked> <b>${esc(c.name)}</b></label>
+          <div class="meta">${esc(c.usage)} ×${esc(c.quantity)}${esc(c.quantity_unit)}
+            ／ 調剤 ${esc(c.dispensing_date)} ${esc(c.pharmacy)}</div>
+          <div class="row">1回量 <input type="number" step="any" id="amt${i}"
+              value="${c.amount_per_intake ?? ''}"> ${esc(c.unit)}
+            残量 <input type="number" step="any" id="rem${i}"
+              value="${c.remaining ?? ''}"> ${esc(c.unit)}</div>
+        </div>`).join('')
+      + '<button class="take" id="importBtn">選んだ薬を登録する</button>';
+    $('importBtn').onclick = async () => {
+      const chosen = candidates.map((c, i) => ({...c,
+          amount_per_intake: parseFloat($('amt' + i).value) || null,
+          remaining: parseFloat($('rem' + i).value) || null}))
+        .filter((_, i) => $('cand' + i).checked);
+      await api('api/import', {method: 'POST',
+        body: JSON.stringify({texts: currentTexts(), candidates: chosen, mode: 'add'})});
+      $('msg').textContent = '登録しました。次からは「飲んだ」ボタンだけで記録できます。';
+      $('clearBtn').click();
+      await refresh();
+    };
+  } catch (e) { $('msg').textContent = '読み取れませんでした: ' + e.message; }
+};
+refresh().catch(e => $('msg').textContent = e.message);
+</script>
+</body>
+</html>

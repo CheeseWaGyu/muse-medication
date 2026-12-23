@@ -133,6 +133,8 @@ def fhir_bundle(store) -> dict:
             dispense["quantity"] = _quantity(
                 qty if med.get("dosage_form") != "屯服" or med.get("amount_per_intake") is None
                 else qty * med["amount_per_intake"], med.get("unit", ""))
+        if med.get("remarks"):
+            dispense["note"] = [{"text": med["remarks"]}]
         if med.get("remaining") is not None:
             dispense["extension"] = [{
                 "url": f"{EXT_BASE}/remaining-quantity",
@@ -208,6 +210,7 @@ def import_fhir_bundle(store, bundle: dict) -> dict:
             "amount_per_intake": dose.get("value"),
             "unit": dose.get("unit", "") or (res.get("quantity") or {}).get("unit", ""),
             "remaining": remaining,
+            "remarks": ((res.get("note") or [{}])[0].get("text", "")),
         }, mode="add", idempotency_key=_fhir_idempotency_key("dispense", res))
         counts["medicines"] += 1
         med_by_key[name] = med["id"]
@@ -316,6 +319,8 @@ def jahis_export(store) -> str:
             f"{_jahis_field(med.get('quantity_unit'))},{form_code},"
             f"{_jahis_field(med.get('usage_code_type') or '1')},"
             f"{_jahis_field(med.get('usage_code'))},2")
+        if med.get("remarks"):
+            lines.append(f"501,{_jahis_field(med['remarks'])},2")
         if med.get("remaining") is not None:
             remaining_text = _jahis_field(
                 f"残量目安 {med['remaining']}{med.get('unit', '')}")

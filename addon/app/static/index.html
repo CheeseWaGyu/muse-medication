@@ -99,7 +99,9 @@ async function refresh() {
         ${m.daily_max && m.count_today >= m.daily_max
           ? `<span class="warn">／ 今日の目安 ${m.daily_max}回 に到達</span>` : ''}
       </div>
+      ${m.remarks ? `<div class="meta">備考: ${esc(m.remarks)}</div>` : ''}
       <button class="take" onclick="take('${m.id}', this)">飲んだ</button>
+      <button class="sub" onclick="editRemarks('${m.id}','${esc(m.remarks || '')}')">備考を編集</button>
     </div>`).join('')
     : '<div class="card">まだ薬が登録されていません。下のQR読み取りから登録してください。</div>';
   const {intakes} = await api('api/intakes?limit=100');
@@ -122,6 +124,15 @@ async function editIntake(id, takenAt, amount, note) {
     $('msg').textContent = '修正しました。';
     await refresh();
   } catch (e) { $('msg').textContent = '修正できませんでした: ' + e.message; }
+}
+async function editRemarks(id, current) {
+  const text = prompt('備考', current);
+  if (text === null) return;
+  try {
+    await api('api/medicines/' + id, {method: 'PATCH',
+      body: JSON.stringify({remarks: text})});
+    await refresh();
+  } catch (e) { $('msg').textContent = '保存できませんでした: ' + e.message; }
 }
 async function take(id, btn) {
   btn.disabled = true;

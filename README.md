@@ -22,6 +22,15 @@ Home Assistant アドオン。お薬手帳アプリ用QRコード（JAHIS電子�
   - `GET /v1/status` / `GET /v1/intakes` / `POST /v1/intakes`
   - `POST /v1/import/preview` / `POST /v1/import`
   - idempotency_key による二重記録防止。
+- **標準規格との互換**（詳細は [docs/STANDARDS.md](docs/STANDARDS.md)）
+  - HL7 FHIR R4（JP Core寄せ）: `GET/POST /v1/fhir/Bundle`。
+    調剤=MedicationDispense、服用=MedicationAdministration、
+    アレルギー等=AllergyIntolerance。薬剤コードはHOT/YJのJP Core URI、
+    用法コードはJAMI、単位はMERIT-9/UCUM。
+  - JAHISお薬手帳形式: `GET /v1/export/jahis`（患者→薬局方向の
+    `JAHISTC08,2` テキスト。服用履歴は患者メモ601に要約）。
+  - 独自JSON全データ書き出し `GET /v1/export.json` とCSVも併存。
+  - 画面からも同じ書き出しができる。
 - **長期保存**: SQLite（アドオンの `/data`、HAバックアップに含まれる）。
   HA recorder の短期履歴には依存しない。
   患者情報レコードは取り込み時に伏せ、保存しない。

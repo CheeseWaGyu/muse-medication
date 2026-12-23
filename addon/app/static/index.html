@@ -24,11 +24,20 @@
   td,th{padding:6px 4px;border-bottom:1px solid #eee;text-align:left}
   .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   #msg{min-height:22px;color:#2e7d5b;font-weight:600}
+  .name{cursor:pointer}
+  #popup{position:fixed;inset:0;background:#0008;display:flex;
+         align-items:center;justify-content:center;padding:20px;z-index:10}
+  #popup[hidden]{display:none}
+  #popup .box{background:#fff;border-radius:14px;padding:20px;max-width:480px;
+              width:100%;box-shadow:0 4px 24px #0004}
+  #popup .remarks{white-space:pre-wrap;margin:12px 0;font-size:16px}
 </style>
 </head>
 <body>
 <h1>お薬記録</h1>
 <div id="msg"></div>
+<label class="meta"><input type="checkbox" id="showRemarks" checked>
+  備考を表示する（非表示のときは薬の名前をタップで表示）</label>
 <div id="medicines"></div>
 
 <h2>QRコードから薬を登録（初回・調剤時だけ）</h2>
@@ -65,11 +74,20 @@
     <a href="api/export.json">全データJSON</a></p>
 </div>
 
+<div id="popup" hidden><div class="box">
+  <div class="name" id="popupName"></div>
+  <div class="remarks" id="popupRemarks"></div>
+  <button class="sub" id="popupClose">閉じる</button>
+</div></div>
+
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let qrTexts = [];
+let medById = {};
+let showRemarks = true;
+try { showRemarks = localStorage.getItem('med_show_remarks') !== '0'; } catch (e) {}
 
 async function api(path, opts = {}) {
   const r = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...opts});
@@ -85,9 +103,13 @@ function fmtElapsed(min) {
 }
 async function refresh() {
   const {medicines} = await api('api/status');
+  medById = {};
+  medicines.forEach(m => { medById[m.id] = m; });
+  $('showRemarks').checked = showRemarks;
   $('medicines').innerHTML = medicines.length ? medicines.map(m => `
     <div class="card">
-      <div class="name">${esc(m.name)}</div>
+      <div class="name" title="タップで備考を表示"
+           onclick="showRemarksPopup('${m.id}')">${esc(m.name)}</div>
       <div class="meta">${esc(m.usage)} ${m.dispensing_date ? '／ 調剤 ' + esc(m.dispensing_date) : ''}
         ${m.remaining != null ? `／ 残り約 ${m.remaining}${esc(m.unit)}` : ''}</div>
       <div class="elapsed">${fmtElapsed(m.minutes_since_last)}
@@ -99,9 +121,9 @@ async function refresh() {
         ${m.daily_max && m.count_today >= m.daily_max
           ? `<span class="warn">／ 今日の目安 ${m.daily_max}回 に到達</span>` : ''}
       </div>
-      ${m.remarks ? `<div class="meta">備考: ${esc(m.remarks)}</div>` : ''}
+      ${showRemarks ? `<div class="meta">備考: ${esc(m.remarks || '（未記入）')}</div>` : ''}
       <button class="take" onclick="take('${m.id}', this)">飲んだ</button>
-      <button class="sub" onclick="editRemarks('${m.id}','${esc(m.remarks || '')}')">備考を編集</button>
+      <button class="sub" onclick="editRemarks('${m.id}')">備考を編集</button>
     </div>`).join('')
     : '<div class="card">まだ薬が登録されていません。下のQR読み取りから登録してください。</div>';
   const {intakes} = await api('api/intakes?limit=100');
@@ -134,8 +156,22 @@ async function editIntake(id, takenAt, amount, note) {
     await refresh();
   } catch (e) { $('msg').textContent = '修正できませんでした: ' + e.message; }
 }
-async function editRemarks(id, current) {
-  const text = prompt('備考', current);
+function showRemarksPopup(id) {
+  const m = medById[id];
+  if (!m) return;
+  $('popupName').textContent = m.name;
+  $('popupRemarks').textContent = m.remarks || '（備考は未記入です）';
+  $('popup').hidden = false;
+}
+$('popupClose').onclick = () => { $('popup').hidden = true; };
+$('popup').onclick = e => { if (e.target === $('popup')) $('popup').hidden = true; };
+$('showRemarks').onchange = e => {
+  showRemarks = e.target.checked;
+  try { localStorage.setItem('med_show_remarks', showRemarks ? '1' : '0'); } catch (err) {}
+  refresh();
+};
+async function editRemarks(id) {
+  const text = prompt('備考', (medById[id] || {}).remarks || '');
   if (text === null) return;
   try {
     await api('api/medicines/' + id, {method: 'PATCH',

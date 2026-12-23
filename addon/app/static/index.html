@@ -34,14 +34,18 @@
 <h2>QRコードから薬を登録（初回・調剤時だけ）</h2>
 <div class="card">
   <div class="row">
-    <button class="sub" id="camBtn">カメラで読む</button>
+    <label class="sub" style="padding:12px 18px;border-radius:10px;cursor:pointer">
+      カメラで撮って読む<input type="file" id="camFile" accept="image/*" capture="environment" hidden>
+    </label>
     <label class="sub" style="padding:12px 18px;border-radius:10px;cursor:pointer">
       画像から読む<input type="file" id="imgFile" accept="image/*" hidden>
     </label>
+    <button class="sub" id="camBtn" hidden>ライブカメラで読む</button>
   </div>
   <video id="video" playsinline hidden></video>
-  <p class="meta">分割QRは、読み取るたびに下へ追加されます。全て読めたら「内容を確認」へ。
-     カメラが使えない場合は、QRのテキストを貼り付けても構いません。</p>
+  <p class="meta">「カメラで撮って読む」は、撮った写真をHA側で解析します（古いAndroidでも使えます）。
+     分割QRは1つずつ撮ってください。読み取るたびに下へ追加されます。
+     全て読めたら「内容を確認」へ。QRのテキストを貼り付けても構いません。</p>
   <textarea id="qrText" placeholder="JAHISTC08,1&#10;5,..."></textarea>
   <div class="row">
     <button class="sub" id="previewBtn">内容を確認</button>
@@ -59,7 +63,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"']/g,
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let qrTexts = [];
 
@@ -97,14 +101,14 @@ async function refresh() {
   const {intakes} = await api('api/intakes?limit=100');
   $('history').innerHTML = intakes.map(i => `<tr>
     <td>${esc(i.taken_at.slice(0,16).replace('T',' '))}</td><td>${esc(i.medicine_name)}</td>
-    <td>${i.amount ?? ''}</td><td>${i.source === 'muse' ? 'Muse' : '画面'}</td>
+    <td>${i.amount == null ? '' : i.amount}</td><td>${i.source === 'muse' ? 'Muse' : '画面'}</td>
     <td><button class="sub" onclick="undo('${i.id}')">取消</button></td></tr>`).join('');
 }
 async function take(id, btn) {
   btn.disabled = true;
   try {
     await api('api/intakes', {method: 'POST', body: JSON.stringify({
-      medicine_id: id, idempotency_key: crypto.randomUUID()})});
+      medicine_id: id, idempotency_key: (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random()})});
     $('msg').textContent = '記録しました。お大事に。';
     await refresh();
   } catch (e) { $('msg').textContent = '記録できませんでした: ' + e.message; btn.disabled = false; }
@@ -115,7 +119,10 @@ async function undo(id) {
   await refresh();
 }
 
-// ---- QR reading: BarcodeDetector (camera / image), paste as fallback ----
+// ---- QR reading ----
+// Primary path (old Android included): take/select a photo, the add-on
+// decodes it server-side. Live BarcodeDetector is only shown where the
+// browser actually supports it (Chrome/WebView 83+ secure context).
 function addQrText(text) {
   text = text.trim();
   if (!text || qrTexts.includes(text)) return;
@@ -123,12 +130,26 @@ function addQrText(text) {
   $('qrText').value = qrTexts.join('\n---\n');
   $('msg').textContent = `QRを ${qrTexts.length} 件読み取りました。`;
 }
-let stream = null;
-$('camBtn').onclick = async () => {
-  if (!('BarcodeDetector' in window)) {
-    $('msg').textContent = 'このブラウザはカメラ読み取りに未対応です。画像か貼り付けを使ってください。';
-    return;
+async function decodePhoto(file) {
+  if (!file) return;
+  $('msg').textContent = '写真を解析しています…';
+  try {
+    const r = await fetch('api/decode-image', {method: 'POST',
+      headers: {'X-Med-Decode': '1', 'Content-Type': file.type || 'image/jpeg'},
+      body: file});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || r.status);
+    d.texts.forEach(addQrText);
+  } catch (e) {
+    $('msg').textContent = '写真からQRを読めませんでした。近づいて、明るい場所で撮り直してください。(' + e.message + ')';
   }
+}
+$('camFile').onchange = e => { decodePhoto(e.target.files[0]); e.target.value = ''; };
+$('imgFile').onchange = e => { decodePhoto(e.target.files[0]); e.target.value = ''; };
+let stream = null;
+if ('BarcodeDetector' in window && navigator.mediaDevices &&
+    navigator.mediaDevices.getUserMedia) $('camBtn').hidden = false;
+$('camBtn').onclick = async () => {
   const detector = new BarcodeDetector({formats: ['qr_code']});
   stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
   const v = $('video'); v.srcObject = stream; v.hidden = false; await v.play();
@@ -142,18 +163,6 @@ $('camBtn').onclick = async () => {
   $('camBtn').textContent = 'カメラを止める';
   $('camBtn').onclick = () => { stream.getTracks().forEach(t => t.stop()); stream = null;
     $('video').hidden = true; location.reload(); };
-};
-$('imgFile').onchange = async e => {
-  const file = e.target.files[0];
-  if (!file) return;
-  if (!('BarcodeDetector' in window)) {
-    $('msg').textContent = 'このブラウザは画像読み取りに未対応です。貼り付けを使ってください。';
-    return;
-  }
-  const detector = new BarcodeDetector({formats: ['qr_code']});
-  const codes = await detector.detect(await createImageBitmap(file));
-  if (!codes.length) $('msg').textContent = '画像からQRを見つけられませんでした。';
-  codes.forEach(c => addQrText(c.rawValue));
 };
 $('clearBtn').onclick = () => { qrTexts = []; $('qrText').value = ''; $('candidates').innerHTML = ''; };
 
@@ -174,9 +183,9 @@ $('previewBtn').onclick = async () => {
           <div class="meta">${esc(c.usage)} ×${esc(c.quantity)}${esc(c.quantity_unit)}
             ／ 調剤 ${esc(c.dispensing_date)} ${esc(c.pharmacy)}</div>
           <div class="row">1回量 <input type="number" step="any" id="amt${i}"
-              value="${c.amount_per_intake ?? ''}"> ${esc(c.unit)}
+              value="${c.amount_per_intake == null ? '' : c.amount_per_intake}"> ${esc(c.unit)}
             残量 <input type="number" step="any" id="rem${i}"
-              value="${c.remaining ?? ''}"> ${esc(c.unit)}</div>
+              value="${c.remaining == null ? '' : c.remaining}"> ${esc(c.unit)}</div>
         </div>`).join('')
       + '<button class="take" id="importBtn">選んだ薬を登録する</button>';
     $('importBtn').onclick = async () => {

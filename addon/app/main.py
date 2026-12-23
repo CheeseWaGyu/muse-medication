@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).parent))
 from jahis import decode_payload, merge_split, parse_text, summarise  # noqa: E402
 from store import Store  # noqa: E402
+import interop  # noqa: E402
 
 DATA_DIR = Path(os.environ.get("MED_DATA_DIR", "/data"))
 STORE = Store(DATA_DIR / "medication.sqlite3")
@@ -128,6 +129,11 @@ def preview_candidates(texts: list[str]) -> dict:
                     "supplements": med.get("supplements", []),
                     "cautions": rp["cautions"],
                     "amount_per_intake": amount, "remaining": remaining,
+                    "rp": rp.get("rp", ""),
+                    "usage_code_type": usage.get("usage_code_type", ""),
+                    "usage_code": usage.get("usage_code", ""),
+                    "generic_code_type": med.get("generic_code_type", ""),
+                    "generic_code": med.get("generic_code", ""),
                 })
     return {"version": summary["version"], "warnings": summary["warnings"],
             "candidates": candidates, "summary": summary}
@@ -230,6 +236,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"intakes": STORE.list_intakes(
                     medicine_id=(qs.get("medicine_id") or [None])[0],
                     limit=min(int((qs.get("limit") or ["200"])[0]), 1000))})
+            if path in ("/api/export.fhir.json", "/v1/fhir/Bundle"):
+                return self._json(200, interop.fhir_bundle(STORE))
+            if path in ("/api/export.jahis.txt", "/v1/export/jahis"):
+                return self._send(200, interop.jahis_export(STORE).encode(),
+                                  "text/plain; charset=utf-8")
+            if path in ("/api/export.json", "/v1/export.json"):
+                return self._json(200, interop.own_json_export(STORE))
             if path == "/api/export.csv" and self.server_kind == "ingress":
                 buf = io.StringIO()
                 w = csv.writer(buf)
@@ -281,8 +294,19 @@ class Handler(BaseHTTPRequestHandler):
                     chosen = preview["candidates"]
                 mode = body.get("mode", "add")
                 saved = [STORE.upsert_medicine(c, mode=mode) for c in chosen]
+                note_kinds = {"1": "allergy", "2": "adverse",
+                              "3": "history", "9": "other"}
+                for note in preview["summary"].get("patient_notes", []):
+                    STORE.add_patient_note(
+                        note_kinds.get(note.get("note_type", ""), "other"),
+                        note.get("content", ""), source="jahis-import")
                 STORE.record_import(preview["version"], preview["summary"])
                 return self._json(200, {"medicines": saved})
+            if path in ("/api/import/fhir", "/v1/fhir/Bundle"):
+                bundle = body if body.get("resourceType") == "Bundle" \
+                    else body.get("bundle", {})
+                return self._json(200, {"imported":
+                                        interop.import_fhir_bundle(STORE, bundle)})
             if path in ("/api/intakes", "/v1/intakes"):
                 mid = body.get("medicine_id")
                 if not mid and body.get("medicine_name"):

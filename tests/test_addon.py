@@ -64,6 +64,22 @@ def test_csv_formula_values_are_neutralized():
     assert main._csv_safe("Medication") == "Medication"
 
 
+def test_decode_image_bytes_shift_jis():
+    # Fake zbarimg emitting Shift-JIS payload bytes, as a real QR would.
+    fake = Path(tempfile.mkdtemp()) / "zbarimg"
+    fake.write_text(
+        "#!/usr/bin/env python3\nimport sys\n"
+        "sys.stdout.buffer.write('JAHISTC08,1\\r\\n201,1,テスト錠,1,錠\\r\\n'"
+        ".encode('cp932'))\n")
+    fake.chmod(0o755)
+    os.environ["MED_ZBARIMG"] = str(fake)
+    try:
+        text = main.decode_image_bytes(b"not really an image")
+    finally:
+        del os.environ["MED_ZBARIMG"]
+    assert "テスト錠" in text
+
+
 def test_intake_idempotent_and_undo():
     store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
     med = store.upsert_medicine({"name": "テスト錠", "unit": "錠",

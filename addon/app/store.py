@@ -73,6 +73,7 @@ MEDICINE_EXTRA_COLUMNS = {
     "usage_code": "TEXT DEFAULT ''",          # JAMI standard usage code
     "generic_code_type": "TEXT DEFAULT ''",
     "generic_code": "TEXT DEFAULT ''",
+    "remarks": "TEXT DEFAULT ''",  # 備考 (JAHIS 501 / FHIR note)
 }
 
 
@@ -140,14 +141,15 @@ class Store:
                        quantity=?, quantity_unit=?, dosage_form=?, dispensing_date=?,
                        pharmacy=?, amount_per_intake=COALESCE(?, amount_per_intake),
                        remaining=?, rp=?, usage_code_type=?, usage_code=?,
-                       generic_code_type=?, generic_code=?, updated_at=? WHERE id=?""",
+                       generic_code_type=?, generic_code=?, remarks=CASE WHEN ?<>'' THEN ? ELSE remarks END, updated_at=? WHERE id=?""",
                     (med.get("generic_name", ""), med.get("dosage", ""), med.get("unit", ""),
                      med.get("usage", ""), med.get("quantity", ""), med.get("quantity_unit", ""),
                      med.get("dosage_form", ""), med.get("dispensing_date", ""),
                      med.get("pharmacy", ""), med.get("amount_per_intake"),
                      remaining, med.get("rp", ""), med.get("usage_code_type", ""),
                      med.get("usage_code", ""), med.get("generic_code_type", ""),
-                     med.get("generic_code", ""), ts, row["id"]))
+                     med.get("generic_code", ""), med.get("remarks", ""),
+                     med.get("remarks", ""), ts, row["id"]))
                 if idempotency_key:
                     self._db.execute(
                         "INSERT INTO fhir_imports VALUES (?,?)",
@@ -160,8 +162,8 @@ class Store:
                    usage,quantity,quantity_unit,dosage_form,dispensing_date,pharmacy,
                    amount_per_intake,remaining,min_interval_minutes,daily_max,
                    created_at,updated_at,rp,usage_code_type,usage_code,
-                   generic_code_type,generic_code)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   generic_code_type,generic_code,remarks)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (mid, med["name"], med.get("generic_name", ""), med.get("dosage", ""),
                  med.get("unit", ""), med.get("code_type", ""), med.get("code", ""),
                  med.get("usage", ""), med.get("quantity", ""), med.get("quantity_unit", ""),
@@ -170,7 +172,7 @@ class Store:
                  med.get("min_interval_minutes"), med.get("daily_max"), ts, ts,
                  med.get("rp", ""), med.get("usage_code_type", ""),
                  med.get("usage_code", ""), med.get("generic_code_type", ""),
-                 med.get("generic_code", "")))
+                 med.get("generic_code", ""), med.get("remarks", "")))
             if idempotency_key:
                 self._db.execute(
                     "INSERT INTO fhir_imports VALUES (?,?)",
@@ -188,7 +190,7 @@ class Store:
 
     def update_medicine(self, mid: str, fields: dict) -> dict | None:
         allowed = {"remaining", "amount_per_intake", "min_interval_minutes",
-                   "daily_max", "active", "name", "usage"}
+                   "daily_max", "active", "name", "usage", "remarks"}
         sets = {k: v for k, v in fields.items() if k in allowed}
         if not sets or self.get_medicine(mid) is None:
             return self.get_medicine(mid)

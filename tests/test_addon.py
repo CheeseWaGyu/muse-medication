@@ -152,6 +152,24 @@ def test_structured_append_continuation_without_911():
     assert parsed.by_no("1")[0]["patient_name"] == "<redacted>"
 
 
+def test_intake_edit_time_and_amount():
+    store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
+    med = store.upsert_medicine({"name": "テスト薬", "amount_per_intake": 2.5,
+                                 "remaining": 37.5, "unit": "ｇ"})
+    intake, _ = store.add_intake(med["id"],
+                                 taken_at="2026-12-23T20:00:00+09:00")
+    assert store.get_medicine(med["id"])["remaining"] == 35.0
+    # tapped late: move the time back, amount unchanged
+    edited = store.update_intake(intake["id"],
+                                 {"taken_at": "2026-12-23T19:30"})
+    assert edited["taken_at"] == "2026-12-23T19:30:00+09:00"
+    assert store.get_medicine(med["id"])["remaining"] == 35.0
+    # amount correction adjusts remaining by the difference
+    store.update_intake(intake["id"], {"amount": 5.0, "note": "2包"})
+    assert store.get_medicine(med["id"])["remaining"] == 32.5
+    assert store.list_intakes()[0]["note"] == "2包"
+
+
 def test_reimport_tops_up_remaining():
     store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
     cand = {"name": "テスト錠", "code_type": "2", "code": "620000001",

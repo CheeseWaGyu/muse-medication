@@ -106,7 +106,22 @@ async function refresh() {
   $('history').innerHTML = intakes.map(i => `<tr>
     <td>${esc(i.taken_at.slice(0,16).replace('T',' '))}</td><td>${esc(i.medicine_name)}</td>
     <td>${i.amount == null ? '' : i.amount}</td><td>${i.source === 'muse' ? 'Muse' : '画面'}</td>
-    <td><button class="sub" onclick="undo('${i.id}')">取消</button></td></tr>`).join('');
+    <td><button class="sub" onclick="editIntake('${i.id}','${esc(i.taken_at.slice(0,16))}','${i.amount == null ? '' : i.amount}','${esc(i.note || '')}')">編集</button>
+    <button class="sub" onclick="undo('${i.id}')">取消</button></td></tr>`).join('');
+}
+async function editIntake(id, takenAt, amount, note) {
+  const when = prompt('服用日時（例 2026-12-23T19:30）', takenAt);
+  if (when === null) return;
+  const amt = prompt('量（空欄で変更なし）', amount);
+  if (amt === null) return;
+  const nt = prompt('メモ', note);
+  if (nt === null) return;
+  try {
+    await api('api/intakes/' + id, {method: 'PATCH', body: JSON.stringify({
+      taken_at: when, amount: amt === '' ? (amount === '' ? null : parseFloat(amount)) : parseFloat(amt), note: nt})});
+    $('msg').textContent = '修正しました。';
+    await refresh();
+  } catch (e) { $('msg').textContent = '修正できませんでした: ' + e.message; }
 }
 async function take(id, btn) {
   btn.disabled = true;

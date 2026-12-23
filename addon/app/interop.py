@@ -22,6 +22,8 @@ See docs/STANDARDS.md for the full mapping and rationale.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -177,8 +179,8 @@ def fhir_bundle(store) -> dict:
 
 def import_fhir_bundle(store, bundle: dict) -> dict:
     """Import MedicationDispense / MedicationAdministration /
-    AllergyIntolerance resources. Administrations are idempotent by
-    resource id, so re-importing the same Bundle does not double-count."""
+    AllergyIntolerance resources. Dispenses and administrations are
+    idempotent by resource id, or by a content hash when the id is absent."""
     counts = {"medicines": 0, "intakes": 0, "notes": 0, "skipped": 0}
     med_by_key: dict[str, str] = {}
     resources = [e.get("resource", {}) for e in bundle.get("entry", [])]
@@ -206,7 +208,7 @@ def import_fhir_bundle(store, bundle: dict) -> dict:
             "amount_per_intake": dose.get("value"),
             "unit": dose.get("unit", "") or (res.get("quantity") or {}).get("unit", ""),
             "remaining": remaining,
-        }, mode="add")
+        }, mode="add", idempotency_key=_fhir_idempotency_key("dispense", res))
         counts["medicines"] += 1
         med_by_key[name] = med["id"]
         if coding.get("code"):
@@ -229,7 +231,7 @@ def import_fhir_bundle(store, bundle: dict) -> dict:
                 mid, taken_at=res["effectiveDateTime"], amount=dose.get("value"),
                 note=((res.get("note") or [{}])[0].get("text", "")),
                 source="fhir-import",
-                idempotency_key=f"fhir:{res.get('id', '')}" if res.get("id") else None)
+                idempotency_key=_fhir_idempotency_key("administration", res))
             counts["intakes"] += 1 if created else 0
         elif rtype == "AllergyIntolerance":
             text = (res.get("code") or {}).get("text", "")
@@ -238,6 +240,17 @@ def import_fhir_bundle(store, bundle: dict) -> dict:
                 if store.add_patient_note(kind, text, source="fhir-import"):
                     counts["notes"] += 1
     return counts
+
+
+def _fhir_idempotency_key(resource_type: str, resource: dict) -> str:
+    resource_id = resource.get("id")
+    if resource_id:
+        if resource_type == "administration":
+            return f"fhir:{resource_id}"
+        return f"fhir:{resource_type}:{resource_id}"
+    canonical = json.dumps(resource, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False).encode("utf-8")
+    return f"fhir:{resource_type}:sha256:{hashlib.sha256(canonical).hexdigest()}"
 
 
 def _code_type_from_system(system: str) -> str:
@@ -250,7 +263,21 @@ def _code_type_from_system(system: str) -> str:
 
 
 def _jahis_field(value) -> str:
-    return re.sub(r"[,\r\n]", " ", str(value or "")).strip()
+    if value is None:
+        return ""
+    return re.sub(r"[,\x00-\x1f\x7f-\x9f\u2028\u2029]", " ",
+                  str(value)).strip()
+
+
+def _jahis_date(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    for fmt in ("%Y-%m-%d", "%Y%m%d"):
+        try:
+            return datetime.strptime(value, fmt).strftime("%Y%m%d")
+        except ValueError:
+            continue
+    return ""
 
 
 def jahis_export(store) -> str:
@@ -267,15 +294,16 @@ def jahis_export(store) -> str:
             lines.append(f"2,{note_types[note['kind']]},{_jahis_field(note['text'])},2")
     status = {s["id"]: s for s in store.status()}
     for med in store.list_medicines(active_only=False):
-        date = (med.get("dispensing_date") or "").replace("-", "")
+        date = _jahis_date(med.get("dispensing_date"))
         if date:
             lines.append(f"5,{date},2")
         if med.get("pharmacy"):
             lines.append(f"11,{_jahis_field(med['pharmacy'])},,,,,,,2")
         rp = med.get("rp") or "1"
         lines.append(
-            f"201,{rp},{_jahis_field(med['name'])},{_jahis_field(med.get('dosage'))},"
-            f"{_jahis_field(med.get('unit'))},{med.get('code_type') or '1'},"
+            f"201,{_jahis_field(rp)},{_jahis_field(med['name'])},"
+            f"{_jahis_field(med.get('dosage'))},"
+            f"{_jahis_field(med.get('unit'))},{_jahis_field(med.get('code_type') or '1')},"
             f"{_jahis_field(med.get('code'))},2,{_jahis_field(med.get('generic_name'))},"
             f"{_jahis_field(med.get('generic_code_type'))},"
             f"{_jahis_field(med.get('generic_code'))}")
@@ -283,19 +311,24 @@ def jahis_export(store) -> str:
                      "外用": "5", "浸煎薬": "6", "湯薬": "7"}.get(
                          med.get("dosage_form", ""), "10")
         lines.append(
-            f"301,{rp},{_jahis_field(med.get('usage'))},"
+            f"301,{_jahis_field(rp)},{_jahis_field(med.get('usage'))},"
             f"{_jahis_field(med.get('quantity'))},"
             f"{_jahis_field(med.get('quantity_unit'))},{form_code},"
-            f"{med.get('usage_code_type') or '1'},"
+            f"{_jahis_field(med.get('usage_code_type') or '1')},"
             f"{_jahis_field(med.get('usage_code'))},2")
         if med.get("remaining") is not None:
+            remaining_text = _jahis_field(
+                f"残量目安 {med['remaining']}{med.get('unit', '')}")
             lines.append(
-                f"421,残量目安 {med['remaining']}{med.get('unit', '')},2")
+                f"421,{remaining_text},2")
         s = status.get(med["id"])
         if s and s["count_total"]:
+            last_taken = _jahis_field(
+                (s["last_taken_at"] or "")[:16].replace("T", " "))
+            intake_summary = _jahis_field(
+                f"{med['name']} 服用記録 累計{s['count_total']}回 最終 {last_taken}")
             lines.append(
-                f"601,{_jahis_field(med['name'])} 服用記録 累計{s['count_total']}回 "
-                f"最終 {s['last_taken_at'][:16].replace('T', ' ')},"
+                f"601,{intake_summary},"
                 f"{datetime.now(JST).strftime('%Y%m%d')}")
     return "\r\n".join(lines) + "\r\n"
 

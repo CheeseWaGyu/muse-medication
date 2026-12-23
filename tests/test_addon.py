@@ -143,3 +143,62 @@ def test_reimport_tops_up_remaining():
     store.upsert_medicine(cand, mode="add")  # refill: 9 + 10
     assert store.get_medicine(med["id"])["remaining"] == 19
     assert len(store.list_medicines()) == 1
+
+
+def test_fhir_reimport_is_idempotent_for_dispenses_and_idless_intakes():
+    import interop
+    store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
+    bundle = {
+        "resourceType": "Bundle",
+        "entry": [
+            {"resource": {
+                "resourceType": "MedicationDispense", "id": "dispense-1",
+                "medicationCodeableConcept": {"text": "Test medicine"},
+                "extension": [{"url": f"{interop.EXT_BASE}/remaining-quantity",
+                               "valueQuantity": {"value": 10}}]}},
+            {"resource": {
+                "resourceType": "MedicationAdministration",
+                "medicationCodeableConcept": {"text": "Test medicine"},
+                "effectiveDateTime": "2026-12-23T08:00:00+09:00",
+                "dosage": {"dose": {"value": 1}}}},
+        ],
+    }
+
+    interop.import_fhir_bundle(store, bundle)
+    medicine = store.list_medicines()[0]
+    assert medicine["remaining"] == 9
+    assert store.status()[0]["count_total"] == 1
+
+    interop.import_fhir_bundle(store, bundle)
+    assert store.get_medicine(medicine["id"])["remaining"] == 9
+    assert store.status()[0]["count_total"] == 1
+
+    refill = {
+        "resourceType": "Bundle",
+        "entry": [{"resource": {
+            "resourceType": "MedicationDispense", "id": "dispense-2",
+            "medicationCodeableConcept": {"text": "Test medicine"},
+            "extension": [{"url": f"{interop.EXT_BASE}/remaining-quantity",
+                           "valueQuantity": {"value": 4}}]}}],
+    }
+    interop.import_fhir_bundle(store, refill)
+    assert store.get_medicine(medicine["id"])["remaining"] == 13
+    interop.import_fhir_bundle(store, refill)
+    assert store.get_medicine(medicine["id"])["remaining"] == 13
+
+
+def test_jahis_export_sanitizes_dynamic_fields_and_rejects_bad_dates():
+    import interop
+    store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
+    store.upsert_medicine({
+        "name": "Test,\n999,Injected", "unit": "錠,\r\n999,Injected",
+        "rp": "1,\n999,Injected", "code_type": "2,\r\n999,Injected",
+        "dispensing_date": "2026-12-23,\r\n999,Injected",
+        "remaining": "10,\r\n999,Injected",
+    })
+
+    lines = interop.jahis_export(store).splitlines()
+    assert not any(line.startswith("999,Injected") for line in lines)
+    assert not any(line.startswith("5,") for line in lines)
+    assert any(line.startswith("421,") and "999,Injected" not in line
+               for line in lines)

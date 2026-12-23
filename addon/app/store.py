@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS patient_notes (
   recorded_at TEXT NOT NULL,
   UNIQUE(kind, text)
 );
+CREATE TABLE IF NOT EXISTS fhir_imports (
+  resource_key TEXT PRIMARY KEY,
+  medicine_id TEXT NOT NULL
+);
 """
 
 # Columns added after v0.1; applied as additive migrations so existing
@@ -100,14 +104,22 @@ class Store:
             self._db.commit()
 
     # ---- medicines -----------------------------------------------------
-    def upsert_medicine(self, med: dict, *, mode: str = "add") -> dict:
+    def upsert_medicine(self, med: dict, *, mode: str = "add",
+                        idempotency_key: str | None = None) -> dict:
         """Register a medicine from a QR import.
 
         mode: add = same active medicine (code or name) gets remaining topped
         up by the new dispensing; replace = remaining reset to new estimate;
-        new = always a separate row.
+        new = always a separate row. An idempotency_key prevents a repeated
+        FHIR dispense from topping up the same dispensing more than once.
         """
         with self._lock:
+            if idempotency_key:
+                imported = self._db.execute(
+                    "SELECT medicine_id FROM fhir_imports WHERE resource_key=?",
+                    (idempotency_key,)).fetchone()
+                if imported:
+                    return self.get_medicine(imported["medicine_id"])
             row = None
             if mode != "new":
                 if med.get("code"):
@@ -136,6 +148,10 @@ class Store:
                      remaining, med.get("rp", ""), med.get("usage_code_type", ""),
                      med.get("usage_code", ""), med.get("generic_code_type", ""),
                      med.get("generic_code", ""), ts, row["id"]))
+                if idempotency_key:
+                    self._db.execute(
+                        "INSERT INTO fhir_imports VALUES (?,?)",
+                        (idempotency_key, row["id"]))
                 self._db.commit()
                 return self.get_medicine(row["id"])
             mid = "med_" + uuid.uuid4().hex[:12]
@@ -155,6 +171,10 @@ class Store:
                  med.get("rp", ""), med.get("usage_code_type", ""),
                  med.get("usage_code", ""), med.get("generic_code_type", ""),
                  med.get("generic_code", "")))
+            if idempotency_key:
+                self._db.execute(
+                    "INSERT INTO fhir_imports VALUES (?,?)",
+                    (idempotency_key, mid))
             self._db.commit()
             return self.get_medicine(mid)
 

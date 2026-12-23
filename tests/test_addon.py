@@ -170,6 +170,32 @@ def test_intake_edit_time_and_amount():
     assert store.list_intakes()[0]["note"] == "2包"
 
 
+def test_invalid_intake_amount_rejected_without_partial_write():
+    db_path = Path(tempfile.mkdtemp()) / "t.sqlite3"
+    store = Store(db_path)
+    med = store.upsert_medicine({"name": "テスト薬", "amount_per_intake": 2,
+                                 "remaining": 10})
+    intake, _ = store.add_intake(med["id"])
+    assert store.get_medicine(med["id"])["remaining"] == 8
+
+    for invalid in ("abc", -1, float("nan"), float("inf"), True, 10**400):
+        try:
+            store.update_intake(intake["id"], {"amount": invalid})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"invalid amount was accepted: {invalid!r}")
+
+    assert store.list_intakes()[0]["amount"] == 2
+    assert store.get_medicine(med["id"])["remaining"] == 8
+
+    # A later successful commit must not persist a failed edit.
+    store.update_medicine(med["id"], {"remarks": "備考"})
+    reopened = Store(db_path)
+    assert reopened.list_intakes()[0]["amount"] == 2
+    assert reopened.get_medicine(med["id"])["remaining"] == 8
+
+
 def test_remarks_roundtrip_standard_formats():
     import interop
     store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")

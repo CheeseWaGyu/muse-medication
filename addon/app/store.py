@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import threading
 import uuid
@@ -280,18 +281,29 @@ class Store:
             amount = row["amount"]
             if "amount" in fields:
                 amount = fields["amount"]
+                if amount is not None:
+                    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+                        raise ValueError(
+                            "amount must be a finite non-negative number or null")
+                    try:
+                        valid_amount = math.isfinite(amount) and amount >= 0
+                    except OverflowError:
+                        valid_amount = False
+                    if not valid_amount:
+                        raise ValueError(
+                            "amount must be a finite non-negative number or null")
             note = fields.get("note", row["note"])
-            self._db.execute(
-                "UPDATE intakes SET taken_at=?, amount=?, note=? WHERE id=?",
-                (taken_at, amount, note, intake_id))
             old = row["amount"] or 0
             new = amount or 0
-            if new != old:
+            with self._db:
                 self._db.execute(
-                    """UPDATE medicines SET remaining=remaining-?, updated_at=?
-                       WHERE id=? AND remaining IS NOT NULL""",
-                    (new - old, now_iso(), row["medicine_id"]))
-            self._db.commit()
+                    "UPDATE intakes SET taken_at=?, amount=?, note=? WHERE id=?",
+                    (taken_at, amount, note, intake_id))
+                if new != old:
+                    self._db.execute(
+                        """UPDATE medicines SET remaining=remaining-?, updated_at=?
+                           WHERE id=? AND remaining IS NOT NULL""",
+                        (new - old, now_iso(), row["medicine_id"]))
             row = self._db.execute(
                 "SELECT * FROM intakes WHERE id=?", (intake_id,)).fetchone()
             return dict(row)

@@ -51,7 +51,25 @@ CREATE TABLE IF NOT EXISTS imports (
   version TEXT DEFAULT '',
   summary_json TEXT NOT NULL       -- patient record already redacted by parser
 );
+CREATE TABLE IF NOT EXISTS patient_notes (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,              -- allergy | adverse | history | other | note
+  text TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'ingress',
+  recorded_at TEXT NOT NULL,
+  UNIQUE(kind, text)
+);
 """
+
+# Columns added after v0.1; applied as additive migrations so existing
+# /data databases keep working.
+MEDICINE_EXTRA_COLUMNS = {
+    "rp": "TEXT DEFAULT ''",
+    "usage_code_type": "TEXT DEFAULT ''",
+    "usage_code": "TEXT DEFAULT ''",          # JAMI standard usage code
+    "generic_code_type": "TEXT DEFAULT ''",
+    "generic_code": "TEXT DEFAULT ''",
+}
 
 
 def now_iso() -> str:
@@ -75,6 +93,10 @@ class Store:
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(SCHEMA)
+            cols = {r["name"] for r in self._db.execute("PRAGMA table_info(medicines)")}
+            for name, decl in MEDICINE_EXTRA_COLUMNS.items():
+                if name not in cols:
+                    self._db.execute(f"ALTER TABLE medicines ADD COLUMN {name} {decl}")
             self._db.commit()
 
     # ---- medicines -----------------------------------------------------
@@ -105,12 +127,15 @@ class Store:
                     """UPDATE medicines SET generic_name=?, dosage=?, unit=?, usage=?,
                        quantity=?, quantity_unit=?, dosage_form=?, dispensing_date=?,
                        pharmacy=?, amount_per_intake=COALESCE(?, amount_per_intake),
-                       remaining=?, updated_at=? WHERE id=?""",
+                       remaining=?, rp=?, usage_code_type=?, usage_code=?,
+                       generic_code_type=?, generic_code=?, updated_at=? WHERE id=?""",
                     (med.get("generic_name", ""), med.get("dosage", ""), med.get("unit", ""),
                      med.get("usage", ""), med.get("quantity", ""), med.get("quantity_unit", ""),
                      med.get("dosage_form", ""), med.get("dispensing_date", ""),
                      med.get("pharmacy", ""), med.get("amount_per_intake"),
-                     remaining, ts, row["id"]))
+                     remaining, med.get("rp", ""), med.get("usage_code_type", ""),
+                     med.get("usage_code", ""), med.get("generic_code_type", ""),
+                     med.get("generic_code", ""), ts, row["id"]))
                 self._db.commit()
                 return self.get_medicine(row["id"])
             mid = "med_" + uuid.uuid4().hex[:12]
@@ -118,14 +143,18 @@ class Store:
                 """INSERT INTO medicines (id,name,generic_name,dosage,unit,code_type,code,
                    usage,quantity,quantity_unit,dosage_form,dispensing_date,pharmacy,
                    amount_per_intake,remaining,min_interval_minutes,daily_max,
-                   created_at,updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   created_at,updated_at,rp,usage_code_type,usage_code,
+                   generic_code_type,generic_code)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (mid, med["name"], med.get("generic_name", ""), med.get("dosage", ""),
                  med.get("unit", ""), med.get("code_type", ""), med.get("code", ""),
                  med.get("usage", ""), med.get("quantity", ""), med.get("quantity_unit", ""),
                  med.get("dosage_form", ""), med.get("dispensing_date", ""),
                  med.get("pharmacy", ""), med.get("amount_per_intake"), med.get("remaining"),
-                 med.get("min_interval_minutes"), med.get("daily_max"), ts, ts))
+                 med.get("min_interval_minutes"), med.get("daily_max"), ts, ts,
+                 med.get("rp", ""), med.get("usage_code_type", ""),
+                 med.get("usage_code", ""), med.get("generic_code_type", ""),
+                 med.get("generic_code", "")))
             self._db.commit()
             return self.get_medicine(mid)
 
@@ -157,6 +186,25 @@ class Store:
                 ("imp_" + uuid.uuid4().hex[:12], now_iso(), version,
                  json.dumps(summary, ensure_ascii=False)))
             self._db.commit()
+
+    # ---- patient notes (allergy / adverse / history, JAHIS record 2) ---
+    def add_patient_note(self, kind: str, text: str, *,
+                         source: str = "ingress") -> bool:
+        if kind not in ("allergy", "adverse", "history", "other", "note"):
+            kind = "other"
+        text = (text or "").strip()
+        if not text:
+            return False
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT OR IGNORE INTO patient_notes VALUES (?,?,?,?,?)",
+                ("note_" + uuid.uuid4().hex[:12], kind, text, source, now_iso()))
+            self._db.commit()
+            return cur.rowcount > 0
+
+    def list_patient_notes(self) -> list[dict]:
+        return [dict(r) for r in self._db.execute(
+            "SELECT * FROM patient_notes ORDER BY recorded_at")]
 
     # ---- intakes -------------------------------------------------------
     def add_intake(self, medicine_id: str, *, taken_at: str | None = None,

@@ -102,6 +102,7 @@ class Parsed:
     records: list[dict] = field(default_factory=list)   # {no, fields{}, raw[]}
     split: dict | None = None    # 911 info if present
     warnings: list[str] = field(default_factory=list)
+    raw_text: str = ""
 
     def by_no(self, no: str) -> list[dict]:
         return [r["fields"] for r in self.records if r["no"] == no]
@@ -110,7 +111,7 @@ class Parsed:
 def parse_text(text: str, *, keep_patient: bool = False) -> Parsed:
     text = text.replace("\x1a", "").strip("\r\n")
     lines = [ln for ln in re.split(r"\r\n|\r|\n", text) if ln.strip() != ""]
-    out = Parsed()
+    out = Parsed(raw_text=text)
     if not lines:
         out.warnings.append("empty payload")
         return out
@@ -145,11 +146,26 @@ def parse_text(text: str, *, keep_patient: bool = False) -> Parsed:
 
 
 def merge_split(parts: list[Parsed]) -> Parsed:
-    """Merge JAHIS-level split data (911). Distinct from QR structured-append,
-    which a scanner reassembles before we ever see the text."""
+    """Merge split data in any of the forms seen in the wild:
+
+    - JAHIS-level split: every part has a header and a 911 record.
+    - QR structured-append read symbol by symbol: later parts are raw
+      continuations without a header, possibly cut mid-record, so the
+      texts are concatenated in scan order and parsed once.
+    - Several complete payloads: records are merged in order.
+    """
     if len(parts) == 1:
         return parts[0]
     splits = [p.split for p in parts]
+    if all(s is None for s in splits):
+        if any(not p.version for p in parts[1:]):
+            return parse_text("".join(p.raw_text for p in parts))
+        merged = Parsed(version=parts[0].version,
+                        output_type=parts[0].output_type)
+        for p in parts:
+            merged.records += p.records
+            merged.warnings += p.warnings
+        return merged
     if any(s is None for s in splits):
         raise ValueError("分割データの一部に 911 レコードがありません")
     ids = {s["data_id"] for s in splits}

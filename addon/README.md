@@ -1,0 +1,14 @@
+# muse-medication（お薬記録）
+
+お薬手帳QR（JAHISTC08）を読み取って薬を登録し、服用タイミングを
+長期記録するアドオン。頓服など不定期に飲む薬を想定し、QRは
+初回・調剤時だけ読めばよい。
+
+- サイドバーの「お薬記録」（管理者のみ）から、QR登録と
+  「飲んだ」ボタンでの記録、履歴確認、CSV書き出しができる。
+- 記録は `/data` のSQLiteに保存され、HAバックアップに含まれる。
+- Muse API（8098番、Bearerトークン）はTailscale Service経由でのみ
+  公開すること。トークンは初回起動時に `/data/muse_token` へ生成される。
+- options の `helper_last_taken` / `helper_today_count` に
+  input_datetime / input_number の entity_id を設定すると、
+  記録のたびにそのヘルパーを更新する（任意）。

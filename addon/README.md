@@ -12,3 +12,7 @@
 - options の `helper_last_taken` / `helper_today_count` に
   input_datetime / input_number の entity_id を設定すると、
   記録のたびにそのヘルパーを更新する（任意）。
+- QRの写真解析はシステムパッケージ zbar に依存する。ビルド時に
+  取得できない環境では設置・更新が失敗する可能性がある
+  （v0.1.2時点では実機ビルド未検証）。写真は解析後に削除され、
+  保存も外部送信もされない。

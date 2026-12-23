@@ -134,6 +134,24 @@ def test_fhir_and_jahis_roundtrip():
     assert exported["code"] == "1234567F1234"
 
 
+def test_structured_append_continuation_without_911():
+    # Two QR symbols, second is a raw continuation cut mid-record,
+    # older JAHISTC07 header, no 911 split record.
+    from jahis import merge_split, parse_text, summarise
+    a = "JAHISTC07,1\n1,サンプ"
+    b = ("ル 太郎,1,     \n5,20261223,1\n"
+         "11,サンプル薬局,13,4,1234567,,,,1\n"
+         "201,1,サンプル薬A,2.5,ｇ,4,5200000D1000,1\n"
+         "301,1,不安時,15,回分,3,1,,1\n")
+    parsed = merge_split([parse_text(a), parse_text(b)])
+    assert parsed.version == "JAHISTC07"
+    ev = summarise(parsed)["dispensing_events"][0]
+    assert ev["pharmacy"]["name"] == "サンプル薬局"
+    assert ev["rps"][0]["medicines"][0]["name"] == "サンプル薬A"
+    # patient record stayed redacted through the re-parse
+    assert parsed.by_no("1")[0]["patient_name"] == "<redacted>"
+
+
 def test_reimport_tops_up_remaining():
     store = Store(Path(tempfile.mkdtemp()) / "t.sqlite3")
     cand = {"name": "テスト錠", "code_type": "2", "code": "620000001",

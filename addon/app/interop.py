@@ -135,10 +135,19 @@ def fhir_bundle(store) -> dict:
                 else qty * med["amount_per_intake"], med.get("unit", ""))
         if med.get("remarks"):
             dispense["note"] = [{"text": med["remarks"]}]
+        ext = []
+        import tsumura as _tsumura
+        cls = _tsumura.classify(med.get("name", ""),
+                                med.get("manufacturer_code", ""))
+        if cls:
+            ext.append({"url": f"{EXT_BASE}/tsumura-packaging",
+                        "valueString": cls["product_code"]})
         if med.get("remaining") is not None:
-            dispense["extension"] = [{
-                "url": f"{EXT_BASE}/remaining-quantity",
-                "valueQuantity": _quantity(med["remaining"], med.get("unit", ""))}]
+            ext.append({"url": f"{EXT_BASE}/remaining-quantity",
+                        "valueQuantity": _quantity(med["remaining"],
+                                                   med.get("unit", ""))})
+        if ext:
+            dispense["extension"] = ext
         entries.append({"fullUrl": f"MedicationDispense/{dispense['id']}",
                         "resource": dispense})
     for intake in reversed(store.list_intakes(limit=100000)):
@@ -198,9 +207,12 @@ def import_fhir_bundle(store, bundle: dict) -> dict:
         dosage = (res.get("dosageInstruction") or [{}])[0]
         dose = ((dosage.get("doseAndRate") or [{}])[0].get("doseQuantity") or {})
         remaining = None
+        manufacturer_code = ""
         for ext in res.get("extension", []):
             if ext.get("url", "").endswith("/remaining-quantity"):
                 remaining = (ext.get("valueQuantity") or {}).get("value")
+            if ext.get("url", "").endswith("/tsumura-packaging"):
+                manufacturer_code = ext.get("valueString", "")
         med = store.upsert_medicine({
             "name": name, "code": coding.get("code", ""),
             "code_type": _code_type_from_system(coding.get("system", "")),
@@ -212,6 +224,9 @@ def import_fhir_bundle(store, bundle: dict) -> dict:
             "remaining": remaining,
             "remarks": ((res.get("note") or [{}])[0].get("text", "")),
         }, mode="add", idempotency_key=_fhir_idempotency_key("dispense", res))
+        if manufacturer_code:
+            store.update_medicine(med["id"],
+                                  {"manufacturer_code": manufacturer_code})
         counts["medicines"] += 1
         med_by_key[name] = med["id"]
         if coding.get("code"):

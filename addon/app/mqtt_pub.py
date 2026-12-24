@@ -47,7 +47,8 @@ def discovery_messages(status: list[dict], base: str = "muse_medication",
                   "name": med["name"], "manufacturer": "muse-medication",
                   "model": "お薬記録"}
         state_topic = f"{base}/{mid}/state"
-        common = {"state_topic": state_topic, "device": device,
+        common = {"state_topic": state_topic,
+                  "json_attributes_topic": state_topic, "device": device,
                   "availability_topic": f"{base}/availability",
                   "payload_available": "online",
                   "payload_not_available": "offline"}
@@ -90,7 +91,12 @@ def state_message(med: dict, base: str = "muse_medication") -> tuple[str, str]:
              "count_today": med.get("count_today"),
              "count_7d": med.get("count_7d"),
              "count_30d": med.get("count_30d"),
-             "count_total": med.get("count_total")}
+             "count_total": med.get("count_total"),
+             "classification": med.get("classification")}
+    cls = med.get("classification") or {}
+    for key in ("product_code", "sachet_colour", "thick_lines",
+                "thin_lines", "line_colour"):
+        state[key] = cls.get(key)
     return (f"{base}/{med['id']}/state",
             json.dumps(state, ensure_ascii=False))
 

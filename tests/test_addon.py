@@ -283,3 +283,24 @@ def test_jahis_export_sanitizes_dynamic_fields_and_rejects_bad_dates():
     assert not any(line.startswith("5,") for line in lines)
     assert any(line.startswith("421,") and "999,Injected" not in line
                for line in lines)
+
+
+def test_mqtt_discovery_and_state():
+    import json as _json
+    import mqtt_pub
+    status = [{"id": "med_x", "name": "テスト薬", "unit": "錠",
+               "last_taken_at": "2026-12-24T09:00:00+09:00",
+               "minutes_since_last": 30, "remaining": 10,
+               "count_today": 1, "count_7d": 2, "count_30d": 3,
+               "count_total": 4}]
+    messages = mqtt_pub.discovery_messages(status)
+    topics = [t for t, _ in messages]
+    assert "homeassistant/sensor/muse_medication_med_x_last_taken/config" in topics
+    assert "homeassistant/button/muse_medication_med_x_take/config" in topics
+    button = _json.loads(dict(messages)[
+        "homeassistant/button/muse_medication_med_x_take/config"])
+    assert button["command_topic"] == "muse_medication/med_x/take/set"
+    assert button["device"]["name"] == "テスト薬"
+    topic, payload = mqtt_pub.state_message(status[0])
+    assert topic == "muse_medication/med_x/state"
+    assert _json.loads(payload)["minutes_since_last"] == 30

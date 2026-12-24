@@ -1,5 +1,5 @@
 name: "muse-medication（お薬記録）"
-version: "0.2.9"
+version: "0.3.0"
 slug: "muse_medication"
 description: "お薬手帳QRの取り込みと服用タイミングの長期記録（Ingressパネル+Muse API）"
 arch:
@@ -29,11 +29,19 @@ ports_description:
 # 正本はアドオン内SQLite（/data、HAバックアップに含まれる）。
 options:
   muse_token: ""
+  mqtt_host: ""
+  mqtt_port: 1883
+  mqtt_username: ""
+  mqtt_password: ""
   helper_last_taken: ""
   helper_today_count: ""
   log_level: "info"
 schema:
   muse_token: password?
+  mqtt_host: str?
+  mqtt_port: port?
+  mqtt_username: str?
+  mqtt_password: password?
   helper_last_taken: str?
   helper_today_count: str?
   log_level: list(debug|info|warning|error)

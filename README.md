@@ -86,3 +86,12 @@ Bearer認証はありますが、HTTP通信は暗号化されません。
 ## ライセンス
 
 MIT
+
+## MQTT Discovery（任意）
+
+options の `mqtt_host` / `mqtt_port` / `mqtt_username` /
+`mqtt_password` を設定すると、薬ごとにHAデバイスが自動で生える
+（最終服用・前回からの経過分・残量目安・今日の回数のsensorと
+「飲んだ」button）。状態は60秒ごとと記録のたびに更新される。
+エンティティ名には薬名が入る。MQTTユーザーはこのアドオン専用に
+分けること。

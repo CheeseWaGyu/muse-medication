@@ -95,6 +95,25 @@ def state_message(med: dict, base: str = "muse_medication") -> tuple[str, str]:
             json.dumps(state, ensure_ascii=False))
 
 
+def normalize_ca(ca: str) -> str:
+    """Accept PEM pasted into a single-line form field.
+
+    The HA options UI may collapse newlines, so rebuild a PEM block
+    from a one-line paste (with or without the BEGIN/END markers).
+    """
+    ca = (ca or "").strip().replace("\\n", "\n")
+    if not ca or "\n" in ca:
+        return ca
+    body = ca.replace("-----BEGIN CERTIFICATE-----", "")
+    body = body.replace("-----END CERTIFICATE-----", "")
+    body = "".join(body.split())
+    if not body:
+        return ca
+    lines = [body[i:i + 64] for i in range(0, len(body), 64)]
+    return ("-----BEGIN CERTIFICATE-----\n" + "\n".join(lines) +
+            "\n-----END CERTIFICATE-----\n")
+
+
 class MqttPublisher:
     def __init__(self, host: str, port: int, username: str, password: str,
                  status_fn, on_take, base: str = "muse_medication",
@@ -132,7 +151,7 @@ class MqttPublisher:
         if self.tls:
             try:
                 context = ssl.create_default_context(
-                    cadata=self.ca_cert or None)
+                    cadata=normalize_ca(self.ca_cert) or None)
                 sock = context.wrap_socket(sock, server_hostname=self.host)
             except Exception:
                 sock.close()

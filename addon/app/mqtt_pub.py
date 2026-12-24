@@ -107,7 +107,7 @@ def normalize_ca(ca: str) -> str:
     body = ca.replace("-----BEGIN CERTIFICATE-----", "")
     body = body.replace("-----END CERTIFICATE-----", "")
     body = "".join(body.split())
-    if not body:
+    if not body or ("BEGIN CERTIFICATE" not in ca and len(body) < 100):
         return ca
     lines = [body[i:i + 64] for i in range(0, len(body), 64)]
     return ("-----BEGIN CERTIFICATE-----\n" + "\n".join(lines) +

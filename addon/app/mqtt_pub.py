@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import socket
+import ssl
 import struct
 import threading
 import time
@@ -97,14 +98,17 @@ def state_message(med: dict, base: str = "muse_medication") -> tuple[str, str]:
 class MqttPublisher:
     def __init__(self, host: str, port: int, username: str, password: str,
                  status_fn, on_take, base: str = "muse_medication",
-                 prefix: str = "homeassistant"):
+                 prefix: str = "homeassistant", tls: bool = True,
+                 ca_cert: str = ""):
         self.host, self.port = host, port
         self.username, self.password = username, password
         self.status_fn, self.on_take = status_fn, on_take
         self.base, self.prefix = base, prefix
+        self.tls, self.ca_cert = tls, ca_cert
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()
         self._wake = threading.Event()
+        self._last_take: dict[str, float] = {}
 
     def start(self) -> None:
         threading.Thread(target=self._run, daemon=True).start()
@@ -125,6 +129,14 @@ class MqttPublisher:
 
     def _connect(self) -> socket.socket:
         sock = socket.create_connection((self.host, self.port), timeout=10)
+        if self.tls:
+            try:
+                context = ssl.create_default_context(
+                    cadata=self.ca_cert or None)
+                sock = context.wrap_socket(sock, server_hostname=self.host)
+            except Exception:
+                sock.close()
+                raise
         sock.settimeout(70)
         flags = 0x02  # clean session
         payload = _enc_str("muse-medication-addon")
@@ -181,13 +193,29 @@ class MqttPublisher:
             body += chunk
         return head[0], body
 
-    def _handle_publish(self, body: bytes) -> None:
+    def _handle_publish(self, body: bytes, retained: bool = False) -> None:
+        if retained or len(body) < 2:
+            return
         topic_len = struct.unpack("!H", body[:2])[0]
-        topic = body[2:2 + topic_len].decode()
+        if not topic_len or len(body) < 2 + topic_len:
+            return
+        try:
+            topic = body[2:2 + topic_len].decode()
+        except UnicodeDecodeError:
+            return
         parts = topic.split("/")
-        if len(parts) == 4 and parts[2:] == ["take", "set"]:
-            self.on_take(parts[1])
-            self.notify()
+        if (len(parts) != 4 or parts[0] != self.base or
+                not parts[1] or parts[2:] != ["take", "set"] or
+                body[2 + topic_len:] != b"PRESS" or
+                not any(m["id"] == parts[1] for m in self.status_fn())):
+            return
+        now = time.monotonic()
+        previous = self._last_take.get(parts[1])
+        if previous is not None and now - previous < 2:
+            return
+        self._last_take[parts[1]] = now
+        self.on_take(parts[1])
+        self.notify()
 
     def _run(self) -> None:
         while True:
@@ -207,7 +235,7 @@ class MqttPublisher:
                         raise ConnectionError("broker closed connection")
                     kind, body = packet
                     if kind & 0xF0 == 0x30:
-                        self._handle_publish(body)
+                        self._handle_publish(body, retained=bool(kind & 0x01))
                     now = time.monotonic()
                     if self._wake.is_set() or now - last_publish >= 60:
                         self._wake.clear()

@@ -242,6 +242,17 @@ class Store:
         when = parse_when(taken_at)
         if amount is None:
             amount = med.get("amount_per_intake")
+        if amount is not None:
+            if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+                raise ValueError(
+                    "amount must be a finite non-negative number or null")
+            try:
+                valid_amount = math.isfinite(amount) and amount >= 0
+            except OverflowError:
+                valid_amount = False
+            if not valid_amount:
+                raise ValueError(
+                    "amount must be a finite non-negative number or null")
         with self._lock:
             if idempotency_key:
                 row = self._db.execute(

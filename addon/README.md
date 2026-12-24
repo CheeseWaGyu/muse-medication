@@ -27,4 +27,14 @@ options の `mqtt_host` / `mqtt_port` / `mqtt_username` /
 （最終服用・前回からの経過分・残量目安・今日の回数のsensorと
 「飲んだ」button）。状態は60秒ごとと記録のたびに更新される。
 エンティティ名には薬名が入る。MQTTユーザーはこのアドオン専用に
-分けること。
+分けること。TLSは既定で有効（既定ポート `8883`）で、証明書の検証も
+行う。独自CAの場合は `mqtt_tls_ca` にPEM形式のCA証明書を設定する。
+TLSを無効にする場合は `mqtt_tls: false` を明示し、信頼できる隔離ネット
+ワーク内に限ること。`core-mosquitto:1883` を使う場合はTLSを明示的に
+無効化し、TLS対応listenerを設定した場合はそのTLSポートを使う。
+
+MosquittoのACLでは、このアドオン専用ユーザーにDiscovery/state/
+availabilityへのpublishと、`muse_medication/+/take/set` のsubscribe
+だけを許可すること。`take/set` へのpublishはHome Assistant側のMQTT
+ユーザーだけに許可する。服用ボタンは非retainの `PRESS` のみ受理し、
+同じ薬への2秒以内の連続イベントは重複として無視する。

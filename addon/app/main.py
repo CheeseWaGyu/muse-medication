@@ -401,12 +401,15 @@ def main() -> None:
     mqtt_host = os.environ.get("MED_MQTT_HOST", "")
     if mqtt_host:
         MQTT = MqttPublisher(
-            mqtt_host, int(os.environ.get("MED_MQTT_PORT", "1883")),
+            mqtt_host, int(os.environ.get("MED_MQTT_PORT", "8883")),
             os.environ.get("MED_MQTT_USERNAME", ""),
             os.environ.get("MED_MQTT_PASSWORD", ""),
             STORE.status, mqtt_take,
             prefix=os.environ.get("MED_MQTT_DISCOVERY_PREFIX",
-                                  "homeassistant"))
+                                  "homeassistant"),
+            tls=os.environ.get("MED_MQTT_TLS", "true").lower()
+                not in ("0", "false", "no"),
+            ca_cert=os.environ.get("MED_MQTT_TLS_CA", ""))
         MQTT.start()
     ingress_port = int(os.environ.get("MED_INGRESS_PORT", "8099"))
     api_port = int(os.environ.get("MED_API_PORT", "8098"))

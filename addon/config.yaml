@@ -30,7 +30,9 @@ ports_description:
 options:
   muse_token: ""
   mqtt_host: ""
-  mqtt_port: 1883
+  mqtt_port: 8883
+  mqtt_tls: true
+  mqtt_tls_ca: ""
   mqtt_username: ""
   mqtt_password: ""
   helper_last_taken: ""
@@ -40,6 +42,8 @@ schema:
   muse_token: password?
   mqtt_host: str?
   mqtt_port: port?
+  mqtt_tls: bool
+  mqtt_tls_ca: str?
   mqtt_username: str?
   mqtt_password: password?
   helper_last_taken: str?

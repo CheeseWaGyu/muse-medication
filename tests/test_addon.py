@@ -185,6 +185,13 @@ def test_invalid_intake_amount_rejected_without_partial_write():
             pass
         else:
             raise AssertionError(f"invalid amount was accepted: {invalid!r}")
+        try:
+            store.add_intake(med["id"], amount=invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(
+                f"invalid initial amount was accepted: {invalid!r}")
 
     assert store.list_intakes()[0]["amount"] == 2
     assert store.get_medicine(med["id"])["remaining"] == 8
@@ -304,3 +311,54 @@ def test_mqtt_discovery_and_state():
     topic, payload = mqtt_pub.state_message(status[0])
     assert topic == "muse_medication/med_x/state"
     assert _json.loads(payload)["minutes_since_last"] == 30
+
+
+def test_mqtt_button_validates_payload_retention_and_duplicate():
+    from unittest.mock import patch
+    import mqtt_pub
+
+    taken = []
+    publisher = mqtt_pub.MqttPublisher(
+        "broker", 8883, "", "", lambda: [{"id": "med_x"}], taken.append)
+
+    def body(topic, payload):
+        encoded_topic = topic.encode()
+        return (len(encoded_topic).to_bytes(2, "big") + encoded_topic +
+                payload)
+
+    topic = "muse_medication/med_x/take/set"
+    publisher._handle_publish(body(topic, b"PRESS"), retained=True)
+    publisher._handle_publish(body(topic, b"press"))
+    publisher._handle_publish(
+        body("muse_medication/unknown/take/set", b"PRESS"))
+    with patch("mqtt_pub.time.monotonic", side_effect=[100, 101, 103]):
+        publisher._handle_publish(body(topic, b"PRESS"))
+        publisher._handle_publish(body(topic, b"PRESS"))
+        publisher._handle_publish(body(topic, b"PRESS"))
+
+    assert taken == ["med_x", "med_x"]
+
+
+def test_mqtt_uses_verified_tls_by_default():
+    from unittest.mock import Mock, patch
+    import mqtt_pub
+
+    raw_socket = Mock()
+    tls_socket = Mock()
+    tls_socket.recv.return_value = b"\x20\x02\x00\x00"
+    context = Mock()
+    context.wrap_socket.return_value = tls_socket
+    publisher = mqtt_pub.MqttPublisher(
+        "broker.example", 8883, "user", "password",
+        lambda: [], lambda _medicine_id: None, ca_cert="custom CA")
+
+    with patch("mqtt_pub.socket.create_connection",
+               return_value=raw_socket) as connect, \
+            patch("mqtt_pub.ssl.create_default_context",
+                  return_value=context) as create_context:
+        assert publisher._connect() is tls_socket
+
+    connect.assert_called_once_with(("broker.example", 8883), timeout=10)
+    create_context.assert_called_once_with(cadata="custom CA")
+    context.wrap_socket.assert_called_once_with(
+        raw_socket, server_hostname="broker.example")

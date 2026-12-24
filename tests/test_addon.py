@@ -394,3 +394,24 @@ def test_tsumura_packaging_classification():
     assert tsumura.classify("ツムラ未知の薬") is None
     assert tsumura.classify("他社半夏厚朴湯") is None
     assert tsumura.classify("ツムラ何か", "TJ-100")["thick_lines"] == 2
+
+
+def test_mqtt_classification_attributes():
+    import json as _json
+    import mqtt_pub
+    med = {"id": "med_x", "name": "ツムラ半夏厚朴湯エキス顆粒（医療用）",
+           "unit": "ｇ", "last_taken_at": None, "minutes_since_last": None,
+           "remaining": 10, "count_today": 0, "count_7d": 0,
+           "count_30d": 0, "count_total": 0,
+           "classification": {"product_code": "TJ-16",
+                              "sachet_colour": "ベージュ色",
+                              "thick_lines": 0, "thin_lines": 1,
+                              "line_colour": "黒色"}}
+    msgs = mqtt_pub.discovery_messages([med])
+    assert all(_json.loads(p).get("json_attributes_topic")
+               == "muse_medication/med_x/state" for _, p in msgs)
+    _, payload = mqtt_pub.state_message(med)
+    state = _json.loads(payload)
+    assert state["product_code"] == "TJ-16"
+    assert state["sachet_colour"] == "ベージュ色"
+    assert state["classification"]["thin_lines"] == 1

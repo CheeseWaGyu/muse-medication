@@ -75,6 +75,7 @@ MEDICINE_EXTRA_COLUMNS = {
     "generic_code_type": "TEXT DEFAULT ''",
     "generic_code": "TEXT DEFAULT ''",
     "remarks": "TEXT DEFAULT ''",  # 備考 (JAHIS 501 / FHIR note)
+    "manufacturer_code": "TEXT DEFAULT ''",  # e.g. TJ-16 (local extension)
 }
 
 
@@ -191,7 +192,7 @@ class Store:
 
     def update_medicine(self, mid: str, fields: dict) -> dict | None:
         allowed = {"remaining", "amount_per_intake", "min_interval_minutes",
-                   "daily_max", "active", "name", "usage", "remarks"}
+                   "daily_max", "active", "name", "usage", "remarks", "manufacturer_code"}
         sets = {k: v for k, v in fields.items() if k in allowed}
         if not sets or self.get_medicine(mid) is None:
             return self.get_medicine(mid)
@@ -350,6 +351,7 @@ class Store:
         return [dict(r) for r in self._db.execute(q, args)]
 
     def status(self) -> list[dict]:
+        import tsumura as _tsumura
         """Per-medicine: last intake, elapsed, today / 7d / 30d counts."""
         now = datetime.now(JST)
         today = now.date()
@@ -369,5 +371,7 @@ class Store:
                 "count_7d": sum(1 for t in times if now - t <= timedelta(days=7)),
                 "count_30d": sum(1 for t in times if now - t <= timedelta(days=30)),
                 "count_total": len(times),
+                "classification": _tsumura.classify(
+                    med.get("name", ""), med.get("manufacturer_code", "")),
             })
         return out

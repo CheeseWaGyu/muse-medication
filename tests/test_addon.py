@@ -378,3 +378,19 @@ def test_mqtt_ca_pem_survives_single_line_paste():
     assert "".join(normalized.splitlines()[1:-1]) == body
     assert mqtt_pub.normalize_ca(pem) == pem.strip()
     assert mqtt_pub.normalize_ca("") == ""
+
+
+def test_tsumura_packaging_classification():
+    import tsumura
+    a = tsumura.classify("ツムラ半夏厚朴湯エキス顆粒（医療用）")
+    assert a["product_code"] == "TJ-16"
+    assert a["sachet_colour"] == "ベージュ色" and a["line_colour"] == "黒色"
+    assert (a["thick_lines"], a["thin_lines"]) == (0, 1)
+    b = tsumura.classify("ツムラ抑肝散エキス顆粒（医療用）")
+    assert b["product_code"] == "TJ-54"
+    assert b["sachet_colour"] == "黄色" and b["line_colour"] == "黒色"
+    assert (b["thick_lines"], b["thin_lines"]) == (1, 0)
+    assert tsumura.classify("ツムラ抑肝散加陳皮半夏エキス顆粒")["product_code"] == "TJ-83"
+    assert tsumura.classify("ツムラ未知の薬") is None
+    assert tsumura.classify("他社半夏厚朴湯") is None
+    assert tsumura.classify("ツムラ何か", "TJ-100")["thick_lines"] == 2

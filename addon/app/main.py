@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from jahis import decode_payload, merge_split, parse_text, summarise  # noqa: E402
 from store import Store  # noqa: E402
 import interop  # noqa: E402
+from mqtt_pub import MqttPublisher  # noqa: E402
 
 DATA_DIR = Path(os.environ.get("MED_DATA_DIR", "/data"))
 STORE = Store(DATA_DIR / "medication.sqlite3")
@@ -140,6 +141,24 @@ def preview_candidates(texts: list[str]) -> dict:
                 })
     return {"version": summary["version"], "warnings": summary["warnings"],
             "candidates": candidates, "summary": summary}
+
+
+MQTT: MqttPublisher | None = None
+
+
+def mqtt_notify() -> None:
+    if MQTT is not None:
+        MQTT.notify()
+
+
+def mqtt_take(medicine_id: str) -> None:
+    try:
+        intake, created = STORE.add_intake(medicine_id, source="mqtt")
+    except KeyError:
+        return
+    if created:
+        threading.Thread(target=sync_helpers, args=(medicine_id,),
+                         daemon=True).start()
 
 
 def sync_helpers(medicine_id: str) -> None:
@@ -304,12 +323,14 @@ class Handler(BaseHTTPRequestHandler):
                         note_kinds.get(note.get("note_type", ""), "other"),
                         note.get("content", ""), source="jahis-import")
                 STORE.record_import(preview["version"], preview["summary"])
+                mqtt_notify()
                 return self._json(200, {"medicines": saved})
             if path in ("/api/import/fhir", "/v1/fhir/Bundle"):
                 bundle = body if body.get("resourceType") == "Bundle" \
                     else body.get("bundle", {})
-                return self._json(200, {"imported":
-                                        interop.import_fhir_bundle(STORE, bundle)})
+                imported = interop.import_fhir_bundle(STORE, bundle)
+                mqtt_notify()
+                return self._json(200, {"imported": imported})
             if path in ("/api/intakes", "/v1/intakes"):
                 mid = body.get("medicine_id")
                 if not mid and body.get("medicine_name"):
@@ -327,6 +348,7 @@ class Handler(BaseHTTPRequestHandler):
                 if created:
                     threading.Thread(target=sync_helpers, args=(mid,),
                                      daemon=True).start()
+                    mqtt_notify()
                 return self._json(201 if created else 200,
                                   {"intake": intake, "created": created,
                                    "status": STORE.status()})
@@ -344,6 +366,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/intakes/"):
             ok = STORE.delete_intake(path.rsplit("/", 1)[1])
+            mqtt_notify()
             return self._json(200 if ok else 404, {"deleted": ok,
                                                    "status": STORE.status()})
         return self._json(404, {"error": "not found"})
@@ -356,12 +379,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/medicines/"):
             med = STORE.update_medicine(path.rsplit("/", 1)[1], self._body())
+            mqtt_notify()
             return self._json(200 if med else 404, {"medicine": med})
         if path.startswith("/api/intakes/"):
             try:
                 intake = STORE.update_intake(path.rsplit("/", 1)[1], self._body())
             except ValueError as exc:
                 return self._json(400, {"error": str(exc)})
+            mqtt_notify()
             return self._json(200 if intake else 404, {"intake": intake})
         return self._json(404, {"error": "not found"})
 
@@ -372,6 +397,17 @@ def make_server(kind: str, port: int) -> ThreadingHTTPServer:
 
 
 def main() -> None:
+    global MQTT
+    mqtt_host = os.environ.get("MED_MQTT_HOST", "")
+    if mqtt_host:
+        MQTT = MqttPublisher(
+            mqtt_host, int(os.environ.get("MED_MQTT_PORT", "1883")),
+            os.environ.get("MED_MQTT_USERNAME", ""),
+            os.environ.get("MED_MQTT_PASSWORD", ""),
+            STORE.status, mqtt_take,
+            prefix=os.environ.get("MED_MQTT_DISCOVERY_PREFIX",
+                                  "homeassistant"))
+        MQTT.start()
     ingress_port = int(os.environ.get("MED_INGRESS_PORT", "8099"))
     api_port = int(os.environ.get("MED_API_PORT", "8098"))
     api = make_server("api", api_port)

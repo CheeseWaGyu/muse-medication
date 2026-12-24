@@ -362,3 +362,19 @@ def test_mqtt_uses_verified_tls_by_default():
     create_context.assert_called_once_with(cadata="custom CA")
     context.wrap_socket.assert_called_once_with(
         raw_socket, server_hostname="broker.example")
+
+
+def test_mqtt_ca_pem_survives_single_line_paste():
+    import ssl
+    import mqtt_pub
+    # A real self-signed PEM is not needed: normalization is textual.
+    body = "QUJD" * 40
+    pem = ("-----BEGIN CERTIFICATE-----\n" + body +
+           "\n-----END CERTIFICATE-----\n")
+    one_line = pem.replace("\n", " ")
+    normalized = mqtt_pub.normalize_ca(one_line)
+    assert normalized.startswith("-----BEGIN CERTIFICATE-----\n")
+    assert normalized.rstrip().endswith("-----END CERTIFICATE-----")
+    assert "".join(normalized.splitlines()[1:-1]) == body
+    assert mqtt_pub.normalize_ca(pem) == pem.strip()
+    assert mqtt_pub.normalize_ca("") == ""

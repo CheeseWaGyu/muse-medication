@@ -121,7 +121,8 @@ async function refresh() {
         ${m.daily_max && m.count_today >= m.daily_max
           ? `<span class="warn">／ 今日の目安 ${m.daily_max}回 に到達</span>` : ''}
       </div>
-      ${showRemarks ? `<div class="meta">備考: ${esc(m.remarks || '（未記入）')}</div>` : ''}
+      ${m.classification ? `<div class="meta">分包: ${esc(m.classification.product_code)}・${esc(m.classification.sachet_colour)}・太線${m.classification.thick_lines}本/細線${m.classification.thin_lines}本（${esc(m.classification.line_colour)}）</div>` : ''}
+          ${showRemarks ? `<div class="meta">備考: ${esc(m.remarks || '（未記入）')}</div>` : ''}
       <button class="take" onclick="take('${m.id}', this)">飲んだ</button>
       <button class="sub" onclick="editRemarks('${m.id}')">備考を編集</button>
     </div>`).join('')

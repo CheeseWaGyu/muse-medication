@@ -94,7 +94,7 @@ def state_message(med: dict, base: str = "muse_medication") -> tuple[str, str]:
              "count_total": med.get("count_total"),
              "classification": med.get("classification")}
     cls = med.get("classification") or {}
-    for key in ("product_code", "sachet_colour", "thick_lines",
+    for key in ("product_code", "product_number", "sachet_colour", "thick_lines",
                 "thin_lines", "line_colour"):
         state[key] = cls.get(key)
     return (f"{base}/{med['id']}/state",

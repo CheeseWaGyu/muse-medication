@@ -1,5 +1,5 @@
 name: "muse-medication（お薬記録）"
-version: "0.3.3"
+version: "0.3.4"
 slug: "muse_medication"
 description: "お薬手帳QRの取り込みと服用タイミングの長期記録（Ingressパネル+Muse API）"
 arch:

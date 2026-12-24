@@ -89,3 +89,18 @@ API:
 - 電子処方箋CDAの生成。FHIR Bundleが将来の接続点になる。
 - 薬剤コードの相互変換（HOT↔YJ等）。マスター配布条件の確認が要るため、
   元コードを保持して失わないことを優先する。
+
+
+## Local extension: manufacturer packaging classification
+
+Manufacturer packaging design (e.g. Tsumura TJ sachet colour/lines,
+which encode the TJ product number: ones digit = colour, thick line =
+50, thin line = 10, black lines when the ones digit is 4 or 6) has no
+home in JAHIS or JP Core. It is stored as `manufacturer_code`
+(e.g. `TJ-16`, additive column), derived into a `classification`
+object in status/API responses, exported in FHIR as the local
+extension `.../tsumura-packaging` (valueString = product code) and
+read back on FHIR import. JAHIS export omits it (no standard record;
+remarks 501 is not repurposed). Own-JSON export carries the column.
+Unknown products are left unclassified rather than guessed; the code
+can be set explicitly per medicine.

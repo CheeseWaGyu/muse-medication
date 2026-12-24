@@ -31,9 +31,14 @@
   #popup .box{background:#fff;border-radius:14px;padding:20px;max-width:480px;
               width:100%;box-shadow:0 4px 24px #0004}
   #popup .remarks{white-space:pre-wrap;margin:12px 0;font-size:16px}
-  .sachet{display:inline-flex;flex-direction:column;justify-content:center;
-    gap:3px;width:74px;height:44px;border-radius:6px;padding:6px 8px;
-    box-sizing:border-box;vertical-align:middle;border:1px solid #0003}
+  .sachet{position:relative;display:inline-flex;flex-direction:column;
+    justify-content:center;gap:3px;width:74px;height:44px;border-radius:6px;
+    padding:6px 8px;box-sizing:border-box;vertical-align:middle;
+    border:1px solid #0003}
+  .sachet .num{position:absolute;inset:0;margin:auto;width:26px;height:26px;
+    border-radius:50%;background:#fff;border:2px solid #333;color:#222;
+    display:flex;align-items:center;justify-content:center;
+    font-size:13px;font-weight:700;line-height:1}
   .sachet .line{border-radius:2px}
   .sachet .thick{height:7px}.sachet .thin{height:3px}
   .sachet-wrap{display:flex;align-items:center;gap:10px;margin:6px 0}
@@ -105,7 +110,10 @@ function sachetHtml(cls, big) {
   for (let i = 0; i < cls.thin_lines; i++)
     lines += `<div class="line thin" style="background:${lc}"></div>`;
   const size = big ? 'width:148px;height:88px;gap:6px' : '';
-  return `<span class="sachet" style="background:${bg};${size}">${lines}</span>`;
+  const numStyle = big ? 'width:44px;height:44px;font-size:20px' : '';
+  const num = cls.product_number != null
+    ? `<span class="num" style="${numStyle}">${cls.product_number}</span>` : '';
+  return `<span class="sachet" style="background:${bg};${size}">${lines}${num}</span>`;
 }
 function classificationHtml(cls, big) {
   if (!cls) return '';

@@ -31,6 +31,12 @@
   #popup .box{background:#fff;border-radius:14px;padding:20px;max-width:480px;
               width:100%;box-shadow:0 4px 24px #0004}
   #popup .remarks{white-space:pre-wrap;margin:12px 0;font-size:16px}
+  .sachet{display:inline-flex;flex-direction:column;justify-content:center;
+    gap:3px;width:74px;height:44px;border-radius:6px;padding:6px 8px;
+    box-sizing:border-box;vertical-align:middle;border:1px solid #0003}
+  .sachet .line{border-radius:2px}
+  .sachet .thick{height:7px}.sachet .thin{height:3px}
+  .sachet-wrap{display:flex;align-items:center;gap:10px;margin:6px 0}
 </style>
 </head>
 <body>
@@ -76,6 +82,7 @@
 
 <div id="popup" hidden><div class="box">
   <div class="name" id="popupName"></div>
+  <div id="popupSachet"></div>
   <div class="remarks" id="popupRemarks"></div>
   <button class="sub" id="popupClose">閉じる</button>
 </div></div>
@@ -84,6 +91,29 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const SACHET_COLOURS = {'水色':'#7ec8e3','緑色':'#4caf50','黄緑色':'#aed581',
+  '黄色':'#fdd835','オレンジ色':'#fb8c00','ベージュ色':'#d7c4a5','茶色':'#8d6e63',
+  '赤色':'#e53935','ピンク色':'#f48fb1','濃紺色':'#1a237e'};
+function sachetHtml(cls, big) {
+  if (!cls) return '';
+  const bg = SACHET_COLOURS[cls.sachet_colour] || '#ccc';
+  const lc = cls.line_colour === '黒色' ? '#222' : '#fff';
+  let lines = '';
+  for (let i = 0; i < cls.thick_lines; i++)
+    lines += `<div class="line thick" style="background:${lc}"></div>`;
+  for (let i = 0; i < cls.thin_lines; i++)
+    lines += `<div class="line thin" style="background:${lc}"></div>`;
+  const size = big ? 'width:148px;height:88px;gap:6px' : '';
+  return `<span class="sachet" style="background:${bg};${size}">${lines}</span>`;
+}
+function classificationHtml(cls, big) {
+  if (!cls) return '';
+  return `<div class="sachet-wrap">${sachetHtml(cls, big)}<span class="meta">` +
+    `${esc(cls.product_code)}・${esc(cls.sachet_colour)}・` +
+    `太線${cls.thick_lines}本/細線${cls.thin_lines}本（${esc(cls.line_colour)}）</span></div>`;
+}
+
 let qrTexts = [];
 let medById = {};
 let showRemarks = true;
@@ -121,7 +151,7 @@ async function refresh() {
         ${m.daily_max && m.count_today >= m.daily_max
           ? `<span class="warn">／ 今日の目安 ${m.daily_max}回 に到達</span>` : ''}
       </div>
-      ${m.classification ? `<div class="meta">分包: ${esc(m.classification.product_code)}・${esc(m.classification.sachet_colour)}・太線${m.classification.thick_lines}本/細線${m.classification.thin_lines}本（${esc(m.classification.line_colour)}）</div>` : ''}
+      ${classificationHtml(m.classification)}
           ${showRemarks ? `<div class="meta">備考: ${esc(m.remarks || '（未記入）')}</div>` : ''}
       <button class="take" onclick="take('${m.id}', this)">飲んだ</button>
       <button class="sub" onclick="editRemarks('${m.id}')">備考を編集</button>
@@ -166,6 +196,7 @@ function showRemarksPopup(id) {
   const m = medById[id];
   if (!m) return;
   $('popupName').textContent = m.name;
+  $('popupSachet').innerHTML = classificationHtml(m.classification, true);
   $('popupRemarks').textContent = m.remarks || '（備考は未記入です）';
   $('popup').hidden = false;
 }
